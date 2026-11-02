@@ -14,7 +14,7 @@ Design: pale lavender surfaces and ink-purple terminals, with the icon's coral a
 
 ## Cloudflare deployment
 
-The deployment target is https://ycode.agentscience.com.cn. `wrangler.jsonc` configures the `ycode-website` Worker to serve static assets and bind the custom domain. Source assets live in `public/`; only the generated `dist/` directory is uploaded.
+The deployment target is https://tandock.agentscience.com.cn. `wrangler.jsonc` configures the `ycode-website` Worker to serve static assets and bind both custom domains: the legacy `ycode.agentscience.com.cn` answers every request with a 301 to the same path on the Tandock domain. The Worker keeps its pre-rename name because renaming it would mean creating a new Worker. Source assets live in `public/`; only the generated `dist/` directory is uploaded.
 
 From this directory, with the domain's Cloudflare account authenticated (set `CLOUDFLARE_ACCOUNT_ID` in your local environment if you have multiple accounts):
 

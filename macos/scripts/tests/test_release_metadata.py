@@ -21,19 +21,19 @@ class AppcastTests(unittest.TestCase):
         self.key = base64.b64encode(bytes(32)).decode()
         self.info = {'CFBundleIdentifier': 'dev.ycode.app', 'CFBundleVersion': '100001',
                      'CFBundleShortVersionString': '0.7.0', 'LSMinimumSystemVersion': '14.0',
-                     'SUFeedURL': 'https://github.com/melon95/YCode/releases/latest/download/appcast.xml',
+                     'SUFeedURL': 'https://github.com/melon95/Tandock/releases/latest/download/appcast.xml',
                      'SUPublicEDKey': self.key}
         self.tree = ET.Element('rss')
         self.item = ET.SubElement(ET.SubElement(self.tree, 'channel'), 'item')
         for name, key in [('version', 'CFBundleVersion'), ('shortVersionString', 'CFBundleShortVersionString'), ('minimumSystemVersion', 'LSMinimumSystemVersion')]:
             ET.SubElement(self.item, NAMESPACE + name).text = self.info[key]
         self.enclosure = ET.SubElement(self.item, 'enclosure', {
-            'url': 'https://github.com/melon95/YCode/releases/download/v0.7.0/Tandock-0.7.0.zip',
+            'url': 'https://github.com/melon95/Tandock/releases/download/v0.7.0/Tandock-0.7.0.zip',
             'length': str(self.archive.stat().st_size), NAMESPACE + 'edSignature': base64.b64encode(bytes(64)).decode()})
 
     def run_validation(self):
         ET.ElementTree(self.tree).write(self.feed)
-        return validate(self.feed, self.archive, self.info, 'melon95/YCode', self.key)
+        return validate(self.feed, self.archive, self.info, 'melon95/Tandock', self.key)
 
     def test_valid_metadata(self):
         self.assertEqual(len(base64.b64decode(self.run_validation())), 64)
@@ -43,7 +43,7 @@ class AppcastTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'length'): self.run_validation()
 
     def test_wrong_version_or_destination(self):
-        for value in ['https://example.com/Tandock-0.7.0.zip', 'https://github.com/melon95/YCode/releases/download/v0.6.0/Tandock-0.7.0.zip']:
+        for value in ['https://example.com/Tandock-0.7.0.zip', 'https://github.com/melon95/Tandock/releases/download/v0.6.0/Tandock-0.7.0.zip']:
             self.enclosure.set('url', value)
             with self.assertRaisesRegex(ValueError, 'URL/name'): self.run_validation()
 

@@ -6,10 +6,14 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "run_worker_first": ["/assets/*.mp4"]
+    "run_worker_first": true
   },
   "workers_dev": false,
   "routes": [
+    {
+      "pattern": "tandock.agentscience.com.cn",
+      "custom_domain": true
+    },
     {
       "pattern": "ycode.agentscience.com.cn",
       "custom_domain": true

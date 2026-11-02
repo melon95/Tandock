@@ -9,7 +9,7 @@
 <p align="center">把 Agent、代码和变更放在同一个工作台。</p>
 <p align="center">macOS 14+ · Swift / SwiftUI / AppKit · Apple Silicon / Intel</p>
 <p align="center">
-  <a href="https://github.com/melon95/YCode/releases/latest">下载 Tandock</a> ·
+  <a href="https://github.com/melon95/Tandock/releases/latest">下载 Tandock</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#从源码构建">从源码构建</a> ·
   <a href="LICENSE">MIT License</a>
@@ -47,7 +47,7 @@ Tandock 是 macOS 原生多 Agent 工作台。通过独立 PTY 运行 Claude Cod
 
 ## 快速开始
 
-1. 从 [GitHub Releases](https://github.com/melon95/YCode/releases/latest) 下载原生 macOS ZIP，解压后将 `Tandock.app` 拖入「应用程序」。发布包为 Apple Silicon / Intel 通用版本。
+1. 从 [GitHub Releases](https://github.com/melon95/Tandock/releases/latest) 下载原生 macOS ZIP，解压后将 `Tandock.app` 拖入「应用程序」。发布包为 Apple Silicon / Intel 通用版本。
 2. 安装并登录需要使用的 Agent CLI。Tandock 默认提供 Claude Code 和 Codex 配置；Pi 和其他 CLI 可在「设置 → Agent」中添加或启用检测到的配置，命令、参数和环境变量按工具要求配置。
 3. 按 `⌘O` 添加本地项目目录。需要查看变更和提交时，选择 Git 仓库。
 4. 按 `⌘N`，选择 Agent 开始会话；用顶部按钮打开文件、变更、待办或项目终端。
@@ -81,7 +81,7 @@ Tandock 不包含 Agent CLI、模型服务或订阅。各 Agent 的运行依赖�
 需要 macOS 14 及以上、带 Swift 6 工具链的 Xcode，以及可用的 `git`。
 
 ```sh
-git clone https://github.com/melon95/YCode.git Tandock
+git clone https://github.com/melon95/Tandock.git Tandock
 cd Tandock/macos
 swift test
 scripts/build_and_run.sh run

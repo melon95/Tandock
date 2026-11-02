@@ -9,7 +9,7 @@
 <p align="center">Your agents, code, and changes in one workspace.</p>
 <p align="center">macOS 14+ · Swift / SwiftUI / AppKit · Apple Silicon / Intel</p>
 <p align="center">
-  <a href="https://github.com/melon95/YCode/releases/latest">Download Tandock</a> ·
+  <a href="https://github.com/melon95/Tandock/releases/latest">Download Tandock</a> ·
   <a href="#getting-started">Getting started</a> ·
   <a href="#building-from-source">Build from source</a> ·
   <a href="LICENSE">MIT License</a>
@@ -47,7 +47,7 @@ Review diffs by file, then stage and commit from the working tree changes view. 
 
 ## Getting started
 
-1. Download the native macOS ZIP from [GitHub Releases](https://github.com/melon95/YCode/releases/latest), extract it, and drag `Tandock.app` into Applications. Release builds are universal binaries for Apple Silicon and Intel Macs.
+1. Download the native macOS ZIP from [GitHub Releases](https://github.com/melon95/Tandock/releases/latest), extract it, and drag `Tandock.app` into Applications. Release builds are universal binaries for Apple Silicon and Intel Macs.
 2. Install and sign in to the agent CLI you want to use. Tandock includes default profiles for Claude Code and Codex. Add Pi or other CLIs, or enable detected profiles, in Settings → Agents, with the command, arguments, and environment variables required by each tool.
 3. Press `⌘O` to add a local project folder. Choose a Git repository to review changes and create commits.
 4. Press `⌘N` and select an agent to start a session. Use the buttons at the top to open files, changes, todos, or a project terminal.
@@ -81,7 +81,7 @@ The legacy Tauri app and the native app use different update protocols. Install 
 Requires macOS 14 or later, Xcode with a Swift 6 toolchain, and `git`.
 
 ```sh
-git clone https://github.com/melon95/YCode.git Tandock
+git clone https://github.com/melon95/Tandock.git Tandock
 cd Tandock/macos
 swift test
 scripts/build_and_run.sh run

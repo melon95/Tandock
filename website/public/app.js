@@ -219,7 +219,7 @@ panes.forEach(pane => pane.addEventListener('click', () => panes.forEach(p => p.
 document.querySelector('#copy').addEventListener('click', async () => {
   const status = document.querySelector('#copy-status');
   try {
-    await navigator.clipboard.writeText('git clone https://github.com/melon95/YCode.git Tandock\ncd Tandock/macos\nswift test\nscripts/build_and_run.sh run');
+    await navigator.clipboard.writeText('git clone https://github.com/melon95/Tandock.git Tandock\ncd Tandock/macos\nswift test\nscripts/build_and_run.sh run');
     status.textContent = copy[language].copied;
   } catch {
     status.textContent = copy[language].copyFailed;

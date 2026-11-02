@@ -19,7 +19,7 @@ python3 - "$TEST_ROOT" <<'PY'
 import plistlib, sys
 from pathlib import Path
 root = Path(sys.argv[1])
-info = dict(CFBundleIdentifier='dev.ycode.app', CFBundleName='Tandock', CFBundleExecutable='TandockApp', CFBundlePackageType='APPL', CFBundleVersion='100001', CFBundleShortVersionString='0.7.0', LSMinimumSystemVersion='14.0', SUFeedURL='https://github.com/melon95/YCode/releases/latest/download/appcast.xml', SUPublicEDKey=(root/'public.key').read_text())
+info = dict(CFBundleIdentifier='dev.ycode.app', CFBundleName='Tandock', CFBundleExecutable='TandockApp', CFBundlePackageType='APPL', CFBundleVersion='100001', CFBundleShortVersionString='0.7.0', LSMinimumSystemVersion='14.0', SUFeedURL='https://github.com/melon95/Tandock/releases/latest/download/appcast.xml', SUPublicEDKey=(root/'public.key').read_text())
 (root/'Tandock.app/Contents/Info.plist').write_bytes(plistlib.dumps(info))
 PY
 codesign --force --sign - "$TEST_ROOT/Tandock.app"

@@ -11,7 +11,7 @@
 - 发布构建号为 `100000 + github.run_number`，同一次运行重试保持一致；不要删除重建该工作流后沿用旧计数。应用显示版本来自稳定标签。
 - 公钥固定在 `macos/Resources/SparklePublicKey.txt`；私钥不能提交到 Git，也不能每次发布重新生成。轮换密钥需要单独设计旧客户端迁移。
 
-更新源：`https://github.com/melon95/YCode/releases/latest/download/appcast.xml`。清单里的 ZIP 链接固定到具体版本标签，避免“检查时一个版本、下载时另一个版本”。目前只发布完整更新，不生成差分包。每一个最新稳定 Release 都必须附带 appcast，不要把无 appcast 的旧平台包设为 latest。
+更新源：`https://github.com/melon95/Tandock/releases/latest/download/appcast.xml`。清单里的 ZIP 链接固定到具体版本标签，避免“检查时一个版本、下载时另一个版本”。目前只发布完整更新，不生成差分包。每一个最新稳定 Release 都必须附带 appcast，不要把无 appcast 的旧平台包设为 latest。
 
 ## 一次性配置
 
@@ -51,7 +51,7 @@ NOTARY_PROFILE=tandock-notary bash macos/scripts/package_release.sh release
 
 SPARKLE_PRIVATE_KEY_FILE=/secure/path/tandock-sparkle.key \
 bash macos/scripts/generate_appcast.sh \
-  macos/dist/release/Tandock.app "macos/dist/release/Tandock-$RELEASE_VERSION.zip" melon95/YCode
+  macos/dist/release/Tandock.app "macos/dist/release/Tandock-$RELEASE_VERSION.zip" melon95/Tandock
 ```
 
 公证、签名或更新签名验证失败时禁止发布；普通 CI 可以在没有任何 Apple 凭据的情况下独立通过。

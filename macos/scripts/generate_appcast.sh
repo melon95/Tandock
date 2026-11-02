@@ -3,7 +3,7 @@ set -euo pipefail
 NATIVE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_BUNDLE="${1:?usage: generate_appcast.sh app archive [repository]}"
 ARCHIVE="${2:?archive required}"
-REPOSITORY="${3:-melon95/YCode}"
+REPOSITORY="${3:-melon95/Tandock}"
 PUBLIC_KEY_FILE="${SPARKLE_PUBLIC_KEY_FILE:-$NATIVE_DIR/Resources/SparklePublicKey.txt}"
 SPARKLE_BIN="${SPARKLE_BIN:-$NATIVE_DIR/.build/artifacts/sparkle/Sparkle/bin}"
 KEY_FILE="${SPARKLE_PRIVATE_KEY_FILE:?SPARKLE_PRIVATE_KEY_FILE is required}"

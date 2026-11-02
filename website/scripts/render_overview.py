@@ -686,7 +686,7 @@ def render_frame(scene, local, global_t, index, prev=None):
         text(im, (W//2, 470), title, 110, kind='bold', alpha=a, anchor='mm')
         text(im, (W//2, 570), sub, 40, fill=ACCENT, kind='medium', alpha=ease((local-.3)/.7), anchor='mm')
         text(im, (W//2, 650), 'Your agents, code, and changes in one workspace.', 28, fill=MUTED, alpha=ease((local-.6)/.7), anchor='mm')
-        text(im, (W//2, 760), 'github.com/melon95/YCode', 30, fill=INK, kind='mono', alpha=ease((local-1)/.7), anchor='mm')
+        text(im, (W//2, 760), 'github.com/melon95/Tandock', 30, fill=INK, kind='mono', alpha=ease((local-1)/.7), anchor='mm')
         text(im, (W//2, 815), 'macOS 14+ · Apple Silicon / Intel · MIT License', 22, fill=MUTED, alpha=ease((local-1.2)/.7), anchor='mm')
         if local > duration-.6:
             im.alpha_composite(Image.new('RGBA', im.size, (246,245,241,int(255*(local-(duration-.6))/.6))))

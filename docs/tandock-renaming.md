@@ -28,8 +28,8 @@
 
 ## 远端与历史材料
 
-GitHub 仓库仍是 `melon95/YCode`；更新源继续指向该仓库。网站继续使用现有 `ycode-website` Worker 和 `ycode.agentscience.com.cn` 域名。这些是实际存在的远端资源，不能仅替换本地字符串来完成迁移。
+2026-11-02 起 GitHub 仓库更名为 `melon95/Tandock`。旧地址 `melon95/YCode`（含已发布版本内置的 `SUFeedURL`）由 GitHub 自动 301 到新仓库，因此 **`melon95` 下不能再新建名为 `YCode` 的仓库**，否则跳转失效、旧客户端收不到更新。新构建的更新源直接指向新仓库。
+
+网站域名改为 `tandock.agentscience.com.cn`。旧域名 `ycode.agentscience.com.cn` 仍绑定在同一个 `ycode-website` Worker 上，所有请求按原路径 301 到新域名，需长期保留。
 
 README 与网站里的原生应用截图仍是 0.7.0 的历史界面，可能显示旧名称；程序生成的双语介绍视频使用 Tandock。原有应用图标保持不变。
-
-本次更名更新源码与本地产物；GitHub 仓库更名、网站部署和新版发布属于后续操作。

@@ -44,3 +44,16 @@ test('unsatisfiable ranges report the full asset size', async () => {
   assert.equal(response.status, 416);
   assert.equal(response.headers.get('Content-Range'), 'bytes */10');
 });
+
+test('legacy YCode domain redirects permanently to the Tandock domain, keeping path and query', async () => {
+  const response = await worker.fetch(new Request('https://ycode.agentscience.com.cn/intro.html?lang=zh#film'), env);
+  assert.equal(response.status, 301);
+  assert.equal(response.headers.get('Location'), 'https://tandock.agentscience.com.cn/intro.html?lang=zh#film');
+});
+
+test('non-video requests pass through to static assets untouched', async () => {
+  const response = await worker.fetch(new Request('https://tandock.agentscience.com.cn/index.html', { headers: { Range: 'bytes=2-5' } }), env);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Accept-Ranges'), null);
+  assert.equal(await response.text(), '0123456789');
+});
