@@ -443,6 +443,17 @@ struct BasicSettingsView: View {
                 }
 
                 Section {
+                    keyboardRow(l10n.text("deleteToLineStart"), "⌘⌫")
+                    keyboardRow(l10n.text("deleteToLineEnd"), "⌃K")
+                    keyboardRow(l10n.text("deletePreviousWord"), "⌥⌫")
+                    keyboardRow(l10n.text("discardTerminalInput"), "⌃C")
+                } header: {
+                    Text(l10n.text("terminalInputShortcuts"))
+                } footer: {
+                    Text(l10n.text("terminalInputShortcutsHelp"))
+                }
+
+                Section {
                     Toggle(l10n.text("confirmCloseSession"), isOn: $model.sessions.confirmBeforeClose)
                         .toggleStyle(.switch).controlSize(.small)
                 } footer: {

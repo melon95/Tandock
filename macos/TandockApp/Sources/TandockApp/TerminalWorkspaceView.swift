@@ -706,10 +706,40 @@ private struct TandockTerminalView: NSViewRepresentable {
     }
 }
 
-private final class TandockHostedTerminalView: TerminalView {
+/// The canvas terminal view.
+///
+/// SwiftTerm does not leave `keyDown` or `doCommand` open for subclasses, so
+/// the line-editing hook lives in `interpretKeyEvents` — the method SwiftTerm
+/// uses for ⌘-chords before asking AppKit's text system to resolve them.
+final class TandockHostedTerminalView: TerminalView {
     var onUsableSize: (() -> Void)?
     var onBecomeFirstResponder: (() -> Void)?
     private(set) var isSendingTerminalReply = false
+
+    /// SwiftTerm renders the selection through a range whose end column it
+    /// treats as exclusive, so the default copy drops the last selected
+    /// character and, at the end of a row, the break that follows it. Rebuild
+    /// the text from the selection instead; see `TandockTerminalCopy`.
+    override func copy(_ sender: Any) {
+        let text = TandockTerminalCopy.selectedText(in: self)
+        guard !text.isEmpty else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+    }
+
+    /// SwiftTerm sends ⌘-chords through AppKit's text system, which turns ⌘⌫
+    /// into an unhandled `deleteToBeginningOfLine:` selector and drops it.
+    /// Forward the terminal convention (Ctrl+U) instead; see
+    /// `TandockTerminalLineEditing`.
+    override func interpretKeyEvents(_ eventArray: [NSEvent]) {
+        if eventArray.count == 1, let event = eventArray.first,
+           let bytes = TandockTerminalLineEditing.bytes(for: event) {
+            send(bytes)
+            return
+        }
+        super.interpretKeyEvents(eventArray)
+    }
 
     override func send(source: Terminal, data: ArraySlice<UInt8>) {
         isSendingTerminalReply = true
