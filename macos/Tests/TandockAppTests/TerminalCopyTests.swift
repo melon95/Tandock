@@ -3,22 +3,12 @@ import SwiftTerm
 import Testing
 @testable import TandockApp
 
-/// A terminal with no attached view: copy only reads the buffer, so no delegate
-/// callback is expected to matter here.
 private final class SilentTerminalDelegate: TerminalDelegate {
     func showCursor(source: Terminal) {}
     func hideCursor(source: Terminal) {}
     func send(source: Terminal, data: ArraySlice<UInt8>) {}
 }
 
-/// Pins the line structure of terminal copies.
-///
-/// SwiftTerm 1.20.0 exposes a selection as an inclusive start/end pair (that is
-/// what `selectAll` and the mouse drag store), but renders it through
-/// `Terminal.getText(start:end:)`, which treats `end.col` as exclusive. Copying
-/// therefore truncated the last selected character, and a selection that ended
-/// past the last row's text lost its trailing newline. `TandockTerminalCopy`
-/// reads the selection with inclusive columns and a per-row newline decision.
 @Suite("Terminal copy", .serialized)
 @MainActor
 struct TerminalCopyTests {
@@ -37,13 +27,10 @@ struct TerminalCopyTests {
         )
     }
 
-    // MARK: - Columns
-
     @Test("a selection keeps the character under the end column")
     func endColumnIsInclusive() {
         let terminal = makeTerminal()
         terminal.feed(text: "single\r\nnext\r\n")
-        // The whole word, not "singl": the drag ended on the final "e".
         #expect(text(terminal, 0, 0, 0, 5) == "single")
     }
 
@@ -58,11 +45,8 @@ struct TerminalCopyTests {
     func endColumnBeyondText() {
         let terminal = makeTerminal()
         terminal.feed(text: "hi\r\n")
-        // `selectAll` stores cols-1, which is past the trimmed content.
         #expect(text(terminal, 0, 0, 0, 19) == "hi")
     }
-
-    // MARK: - Line breaks
 
     @Test("consecutive lines keep every hard line break")
     func consecutiveLines() {
@@ -99,8 +83,6 @@ struct TerminalCopyTests {
         #expect(text(terminal, 0, 0, 0, 5) == "single")
     }
 
-    // MARK: - Wrapping and scrollback
-
     @Test("a soft-wrapped row joins without a break, hard rows still break")
     func softWrappedRow() {
         let terminal = makeTerminal(cols: 10)
@@ -114,8 +96,6 @@ struct TerminalCopyTests {
         terminal.feed(text: "A\r\nB\r\nC\r\nD\r\nE\r\nF\r\nG\r\n")
         #expect(text(terminal, 0, 0, 6, 1) == "A\nB\nC\nD\nE\nF\nG")
     }
-
-    // MARK: - Directions and empty ranges
 
     @Test("the selection is read in either drag direction")
     func selectionDirection() {
@@ -131,14 +111,11 @@ struct TerminalCopyTests {
         #expect(text(terminal, 9, 0, 9, 0).isEmpty)
     }
 
-    // MARK: - Comparison with the upstream path
-
     @Test("the fix keeps the final character that the upstream path truncates")
     func improvesOnUpstreamCopy() {
         let terminal = makeTerminal()
         terminal.feed(text: "single\r\nnext\r\n")
 
-        // Upstream renders the range with an exclusive end column.
         let upstream = terminal.getText(
             start: Position(col: 0, row: 0),
             end: Position(col: 5, row: 0)

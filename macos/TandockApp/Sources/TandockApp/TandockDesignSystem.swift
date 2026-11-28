@@ -236,7 +236,6 @@ extension Color {
     static let tandockWarn = Color.tandockDynamic(light: "B67707", dark: "E0A33A")
     static let tandockErr = Color.tandockDynamic(light: "D2382F", dark: "F0655A")
     static let tandockLabel3 = Color(nsColor: .tertiaryLabelColor)
-    // Dark values follow the Atom One Dark UI palette; the coral accent stays as the brand color.
     static let tandockChrome = Color.tandockDynamic(light: "EFEEF4", dark: "21252B")
     static let tandockAccent = Color.tandockDynamic(light: "FF5A4E", dark: "FF7D72")
     static let tandockAccentText = Color.tandockDynamic(light: "C3301F", dark: "FF8F85")
@@ -474,8 +473,6 @@ enum TandockAppearanceProbe {
         NSApp?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     }
 
-    /// Sets the app-wide appearance synchronously so `activeTheme` resolves against the new value in the same pass.
-    /// `.preferredColorScheme` flips it only after the render, leaving terminal colors on the previous scheme when returning to system.
     static func apply(themeID: String) {
         let name: NSAppearance.Name? = switch themeID {
         case TandockThemeCatalog.light.id: .aqua

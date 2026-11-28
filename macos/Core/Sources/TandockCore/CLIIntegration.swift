@@ -498,8 +498,6 @@ public enum TandockCLIInstallationError: LocalizedError {
 public actor TandockCLIInstallationService {
     public let helperURL: URL
     public let installURL: URL
-    /// The pre-rename `ycode` command next to `installURL`. A link we created there is kept pointing
-    /// at the current helper, so it does not dangle once YCode.app is gone.
     public let legacyInstallURL: URL
 
     public init(

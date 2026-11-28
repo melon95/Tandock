@@ -364,7 +364,6 @@ private struct ProjectShellWorkspaceView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
-    /// Click opens a shell in the current project; the arrow picks another project.
     private var newShellMenu: some View {
         Menu {
             ForEach(model.projects) { project in
@@ -706,20 +705,11 @@ private struct TandockTerminalView: NSViewRepresentable {
     }
 }
 
-/// The canvas terminal view.
-///
-/// SwiftTerm does not leave `keyDown` or `doCommand` open for subclasses, so
-/// the line-editing hook lives in `interpretKeyEvents` — the method SwiftTerm
-/// uses for ⌘-chords before asking AppKit's text system to resolve them.
 final class TandockHostedTerminalView: TerminalView {
     var onUsableSize: (() -> Void)?
     var onBecomeFirstResponder: (() -> Void)?
     private(set) var isSendingTerminalReply = false
 
-    /// SwiftTerm renders the selection through a range whose end column it
-    /// treats as exclusive, so the default copy drops the last selected
-    /// character and, at the end of a row, the break that follows it. Rebuild
-    /// the text from the selection instead; see `TandockTerminalCopy`.
     override func copy(_ sender: Any) {
         let text = TandockTerminalCopy.selectedText(in: self)
         guard !text.isEmpty else { return }
@@ -728,10 +718,6 @@ final class TandockHostedTerminalView: TerminalView {
         pasteboard.setString(text, forType: .string)
     }
 
-    /// SwiftTerm sends ⌘-chords through AppKit's text system, which turns ⌘⌫
-    /// into an unhandled `deleteToBeginningOfLine:` selector and drops it.
-    /// Forward the terminal convention (Ctrl+U) instead; see
-    /// `TandockTerminalLineEditing`.
     override func interpretKeyEvents(_ eventArray: [NSEvent]) {
         if eventArray.count == 1, let event = eventArray.first,
            let bytes = TandockTerminalLineEditing.bytes(for: event) {
@@ -792,7 +778,6 @@ final class TandockHostedTerminalView: TerminalView {
         scrollIndicator.update(position: scrollPosition, proportion: scrollThumbsize, canScroll: canScroll)
     }
 
-    /// `scrolled` also fires while output streams in; only a fresh wheel or scroller drag should reveal the knob.
     private var isUserScrolling: Bool {
         guard let event = NSApp.currentEvent, event.window === window,
               ProcessInfo.processInfo.systemUptime - event.timestamp < 0.3 else { return false }
@@ -800,8 +785,6 @@ final class TandockHostedTerminalView: TerminalView {
     }
 }
 
-/// SwiftTerm's overlay NSScroller sits outside an NSScrollView, so AppKit never fades its knob in.
-/// This draws the knob instead; the real scroller underneath still handles clicks and drags.
 @MainActor
 final class TandockTerminalScrollIndicator: NSView {
     static let knobWidth: CGFloat = 7
@@ -831,7 +814,6 @@ final class TandockTerminalScrollIndicator: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    /// Knob frame in unflipped coordinates; `position` 0 is the top of the scrollback, 1 the live bottom.
     static func knobFrame(in bounds: CGRect, position: Double, proportion: CGFloat) -> CGRect {
         let track = bounds.insetBy(dx: 0, dy: inset)
         let height = min(track.height, max(minimumKnobHeight, track.height * proportion))

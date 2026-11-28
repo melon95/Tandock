@@ -37,7 +37,6 @@ struct TandockNativeApp: App {
                 }
                 .keyboardShortcut("s")
                 Button(commandLocalization.l10n.text("closeSession")) {
-                    // Settings and update windows are not workspaces; ⌘W keeps closing them.
                     let id = NSApp.keyWindow?.identifier?.rawValue ?? ""
                     if let window = NSApp.keyWindow, !id.hasPrefix("main-"), !id.hasPrefix("project-") {
                         window.performClose(nil)

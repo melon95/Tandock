@@ -921,7 +921,6 @@ private extension String {
     }
 }
 
-/// The content runs under the titlebar, so the system title would sit on the sidebar edge; the section header names the page instead.
 private struct SettingsWindowChrome: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let view = NSView(frame: .zero)

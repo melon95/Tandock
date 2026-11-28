@@ -3,12 +3,6 @@ import SwiftTerm
 import Testing
 @testable import TandockApp
 
-/// Pins the chord-to-byte translation for terminal line editing.
-///
-/// A terminal cannot delete text itself — the CLI in the PTY owns it — so ⌘⌫
-/// must forward the editor's own "delete to line start" command. Ghostty's
-/// macOS default (`super+backspace=text:\x15`) and the common iTerm2 setup both
-/// send `Ctrl+U`, which is what this helper encodes.
 @Suite("Terminal line editing")
 @MainActor
 struct TerminalLineEditingTests {
@@ -63,14 +57,11 @@ struct TerminalLineEditingTests {
         )
         let delegate = RecordingTerminalViewDelegate()
         view.terminalDelegate = delegate
-        // Go through SwiftTerm's real entry point so the test also covers the
-        // ⌘-chord branch that hands the event to `interpretKeyEvents`.
         view.keyDown(with: event("\u{7f}", flags: [.command]))
         #expect(delegate.sent == [0x15])
     }
 }
 
-/// Records what the view would write to the PTY.
 private final class RecordingTerminalViewDelegate: TerminalViewDelegate {
     var sent: [UInt8] = []
 

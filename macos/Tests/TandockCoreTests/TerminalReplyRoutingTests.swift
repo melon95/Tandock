@@ -60,7 +60,6 @@ struct TerminalReplyRoutingTests {
 
             #expect(await eventually { runtime.output.contains("REPLY[") })
             let reply = runtime.output.components(separatedBy: "REPLY[").last ?? ""
-            // Other suites may switch the shared theme concurrently, so assert on the shape rather than the exact color.
             #expect(reply.components(separatedBy: "11;rgb:").count - 1 == 1, "attachView=\(attachView): \(reply)")
             #expect(!reply.contains("rgb:0000/0000/0000"), "attachView=\(attachView): \(reply)")
         }
@@ -80,7 +79,6 @@ private extension TandockAgentRuntime {
     var output: String { String(decoding: backlog.bytes, as: UTF8.self) }
 }
 
-/// Stands in for the app's terminal coordinator: records the routing decision and optionally forwards accepted replies.
 @MainActor
 private final class RecordingView: @preconcurrency TerminalViewDelegate {
     let view: TerminalView

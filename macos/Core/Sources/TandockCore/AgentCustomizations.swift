@@ -242,8 +242,6 @@ public actor TandockAgentCustomizationService {
         try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         if let expected { try backUp(expected, of: url) }
         let permissions = (try? fm.attributesOfItem(atPath: destination.path)[.posixPermissions]) ?? 0o600
-        // Re-check right before the atomic replace: agents rewrite these files on their own, and the
-        // backup above widened the window in which their edit would be overwritten.
         guard try read(url) == expected else { throw TandockCustomizationError.changedOnDisk }
         try data.write(to: destination, options: .atomic)
         try fm.setAttributes([.posixPermissions: permissions], ofItemAtPath: destination.path)
@@ -255,11 +253,8 @@ public actor TandockAgentCustomizationService {
         home.appendingPathComponent("Library/Application Support/Tandock/config-backups", isDirectory: true)
     }
 
-    /// Backups live outside the edited folder so project-scope copies never land inside a repository,
-    /// and only the newest few per file are kept because a copy of `~/.claude.json` can be megabytes.
     private func backUp(_ contents: Data, of url: URL) throws {
         try fm.createDirectory(at: backupDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        // `#` never survives the escaping, so `config#` cannot be a prefix of `config.json#…`.
         let prefix = url.standardizedFileURL.path.replacingOccurrences(of: "%", with: "%25")
             .replacingOccurrences(of: "/", with: "%2F").replacingOccurrences(of: "#", with: "%23") + "#"
         let formatter = DateFormatter()

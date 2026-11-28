@@ -68,11 +68,9 @@ public final class TandockAgentRuntime: NSObject, @unchecked Sendable, LocalProc
     @MainActor private var loggedFirstFeed = false
 
     @MainActor private var attachedViews: [WeakTerminalView] = []
-    /// While output is fed to views, only this view's query replies reach the PTY; nil during backlog replay.
     @MainActor private var replyOwner: ObjectIdentifier?
     @MainActor private var isFeedingViews = false
 
-    /// Colors the headless mirror reports to OSC 4/10/11 queries when no view is attached.
     @MainActor public static var terminalTheme: TandockTerminalTheme? {
         didSet {
             guard terminalTheme != oldValue else { return }
@@ -80,7 +78,6 @@ public final class TandockAgentRuntime: NSObject, @unchecked Sendable, LocalProc
         }
     }
     @MainActor private static let liveRuntimes = NSHashTable<TandockAgentRuntime>.weakObjects()
-    /// Light/dark state handed to newly launched TUIs through their environment.
     @MainActor public static var terminalAppearance: TandockTerminalAppearance?
     @MainActor public var attachedViewCount: Int {
         attachedViews.removeAll { $0.value == nil }
@@ -165,7 +162,6 @@ public final class TandockAgentRuntime: NSObject, @unchecked Sendable, LocalProc
             startupTrace?.mark("first_view.attached")
         }
         if !backlog.bytes.isEmpty {
-            // Replaying old output must not answer queries the process asked long ago.
             isFeedingViews = true
             replyOwner = nil
             view.feed(byteArray: ArraySlice(backlog.bytes))
@@ -174,7 +170,6 @@ public final class TandockAgentRuntime: NSObject, @unchecked Sendable, LocalProc
         }
     }
 
-    /// Whether a reply a view produced (query answer or mouse report) should be written to the PTY.
     @MainActor
     public func acceptsReply(from view: TerminalView) -> Bool {
         !isFeedingViews || replyOwner == ObjectIdentifier(view)
@@ -320,7 +315,6 @@ public final class TandockAgentRuntime: NSObject, @unchecked Sendable, LocalProc
     }
 
     public func send(source: Terminal, data: ArraySlice<UInt8>) {
-        // An attached view answers the same query with its themed colors; the mirror only speaks when nobody is watching.
         let hasView = MainActor.assumeIsolated { attachedViews.contains { $0.value != nil } }
         guard !hasView else { return }
         send(data)
@@ -447,7 +441,6 @@ public final class TandockSessionProcessPool {
 extension TandockTerminalTheme {
     public var swiftTermBackground: SwiftTerm.Color? { Self.swiftTermColor(hex: background) }
     public var swiftTermForeground: SwiftTerm.Color? { Self.swiftTermColor(hex: foreground) }
-    /// Empty unless all 16 entries parse, which SwiftTerm treats as "keep the current palette".
     public var swiftTermPalette: [SwiftTerm.Color] {
         let colors = ansi.compactMap(Self.swiftTermColor(hex:))
         return colors.count == 16 ? colors : []

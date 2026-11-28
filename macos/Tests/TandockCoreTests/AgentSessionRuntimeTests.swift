@@ -93,8 +93,6 @@ struct AgentSessionRuntimeTests {
         let shellDelay = try time("shell.ready_before_exec_observed") - time("pty_start.begin")
         let textDelay = try time("first_screen_text.detected") - time("first_output.delegate_received")
         #expect(shellDelay >= 150)
-        // The agent waits 1.5 s between its first byte and its text, so even a slow CI main thread
-        // cannot deliver both in one batch; the bound only checks that the two events are kept apart.
         #expect(textDelay >= 200)
         #expect(runtime.backlogText.contains(secret))
         #expect(!runtime.backlogText.contains("ready"))

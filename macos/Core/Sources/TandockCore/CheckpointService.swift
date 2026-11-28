@@ -308,7 +308,6 @@ public struct TandockCheckpointService: Sendable {
     }
 }
 
-/// Lets a launch wait for a queued checkpoint, but only for a bounded time.
 final class TandockCompletionGate: @unchecked Sendable {
     private let lock = NSLock()
     private var finished = false
@@ -323,7 +322,6 @@ final class TandockCompletionGate: @unchecked Sendable {
         pending.forEach { $0() }
     }
 
-    /// Returns whether the gate finished within `seconds`.
     func wait(atMost seconds: TimeInterval) async -> Bool {
         let once = ResumeOnce()
         let cancel = LockedAction()
@@ -347,7 +345,6 @@ final class TandockCompletionGate: @unchecked Sendable {
     }
 }
 
-/// Holds a closure that cancellation may run before or after it is installed.
 private final class LockedAction: @unchecked Sendable {
     private let lock = NSLock()
     private var action: (() -> Void)?

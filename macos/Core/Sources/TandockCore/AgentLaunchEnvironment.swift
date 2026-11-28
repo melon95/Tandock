@@ -216,7 +216,6 @@ public struct TandockAgentProcessResult: Equatable, Sendable {
     public let standardError: String
 }
 
-/// The light/dark state of Tandock's terminals, as handed to launched TUIs.
 public enum TandockTerminalAppearance: Equatable, Sendable {
     case light
     case dark
@@ -352,14 +351,11 @@ public enum TandockAgentLauncher {
         return message.isEmpty ? "\(line) 退出码 \(process.terminationStatus)" : message
     }
 
-    /// Tells TUIs whether the Tandock terminal is light or dark. Grok ignores the terminal background and
-    /// defaults to its dark theme, so pick its matching built-in theme unless the user already chose one.
     static func applyTerminalAppearance(_ appearance: TandockTerminalAppearance, to environment: inout [String: String]) {
         environment["COLORFGBG"] = appearance.isDark ? "15;0" : "0;15"
         guard environment["GROK_THEME"] == nil, environment["LC_GROK_THEME"] == nil,
               !grokConfigDeclaresTheme(home: environment["HOME"]) else { return }
         switch appearance {
-        // Grok's auto theme polls the macOS appearance, so a running session follows later switches too.
         case .followingSystem: environment["GROK_THEME"] = "auto"
         case .light: environment["GROK_THEME"] = "grokday"
         case .dark: environment["GROK_THEME"] = "groknight"
@@ -431,7 +427,6 @@ public enum TandockAgentLauncher {
         }
         environment["TERM"] = "xterm-256color"
         environment["COLORTERM"] = "truecolor"
-        // 3 = truecolor. Rust's supports-color reads FORCE_COLOR as the exact level, so "1" pinned grok to 16 colors.
         if environment["FORCE_COLOR"] == nil { environment["FORCE_COLOR"] = "3" }
         environment["CLICOLOR"] = "1"
         environment["CLICOLOR_FORCE"] = "1"

@@ -161,8 +161,6 @@ public final class TandockAttentionStore: ObservableObject {
         lastUserInput["\(sessionID)\u{1f}\(runID)"] = date
     }
 
-    /// Claude's permission notification is defined to arrive only after the prompt has waited
-    /// with no typing. Input in that window means the prompt was already answered.
     private func answeredApproval(_ event: TandockAgentHookEvent, runID: String) -> Bool {
         guard event.source == "claude", event.classification == .approval,
               let inputAt = lastUserInput["\(event.terminalID)\u{1f}\(runID)"] else { return false }

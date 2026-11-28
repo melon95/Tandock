@@ -73,8 +73,6 @@ enum TandockWorkspacePanel: String, CaseIterable, Identifiable {
     }
 }
 
-/// A shell tab in the terminal panel. Tabs belong to the window, not the selected project,
-/// so one panel can hold shells from several projects.
 struct TandockShellTab: Identifiable, Equatable {
     let id: String
     let projectID: String
@@ -331,7 +329,6 @@ final class WorkspaceModel: ObservableObject {
         startTitleMonitoring()
         importDiscoveredSessions()
         startIdleArchiveSweep()
-        // `activeTheme` follows the system appearance in system mode; republish so terminals pick up the new colors.
         appearanceObservation = NSApp?.observe(\.effectiveAppearance) { [weak self] _, _ in
             Task { @MainActor in
                 guard let self else { return }
@@ -947,7 +944,6 @@ final class WorkspaceModel: ObservableObject {
         for item in handled { acknowledgeAttention(item) }
     }
 
-    /// Clicking into a session reads its finished result; an approval still waits for an actual answer.
     func markSessionViewed(_ sessionID: String) {
         for item in attentionStore.items where item.sessionID == sessionID && item.kind == .completion {
             acknowledgeAttention(item)
@@ -969,7 +965,6 @@ final class WorkspaceModel: ObservableObject {
         selectedSessionID = focusedCanvasSessionID
     }
 
-    /// A tab that is off the canvas takes over the focused pane; the session it replaces keeps its tab.
     func selectCanvasTab(_ id: String) {
         isPresentingNewSession = false
         if let slot = visibleSessionIDs.firstIndex(of: id) {
@@ -985,7 +980,6 @@ final class WorkspaceModel: ObservableObject {
         return (try? store.loadBasicSettings().sessions.confirmBeforeClose) ?? true
     }
 
-    /// Same as the tab's close button: stops the agent and removes the session from the canvas.
     func closeSessionPane(_ id: String) {
         if let session = session(id: id), runtimeStatus(for: session)?.isLive == true { stopSession(id) }
         closeCanvasTab(id)
@@ -1396,7 +1390,6 @@ final class WorkspaceModel: ObservableObject {
         performGitMutation { _ = try service.push(root: root) }
     }
 
-    /// The todo panel keeps its own project so switching sessions does not swap the list underneath you.
     var todoProject: ProjectRecord? {
         todoProjectID.flatMap { project(id: $0) } ?? selectedProject
     }
@@ -1587,12 +1580,10 @@ final class WorkspaceModel: ObservableObject {
         selectedShellTabID = paneID
     }
 
-    /// Opens a shell in `projectID`, defaulting to the selected project.
     func addShellPane(projectID: String? = nil) {
         guard let project = (projectID ?? selectedProjectID ?? selectedShellTab?.projectID).flatMap({ self.project(id: $0) }) else { return }
         let number = nextShellNumbers[project.id, default: 1]
         nextShellNumbers[project.id] = number + 1
-        // The shell pool is shared by every window, so the ID must be unique app-wide; `number` is only the tab label.
         let tab = TandockShellTab(id: "shell:\(project.id):\(UUID().uuidString)", projectID: project.id, number: number)
         shellTabs.append(tab)
         selectedShellTabID = tab.id
@@ -1939,7 +1930,6 @@ final class WorkspaceModel: ObservableObject {
         dropRemovedProjectPanels()
     }
 
-    /// Another window may have removed a project; its shells here are this window's own and must be stopped here.
     private func dropRemovedProjectPanels() {
         let known = Set(projects.map(\.id))
         for projectID in Set(shellTabs.map(\.projectID)) where !known.contains(projectID) { stopShells(projectID: projectID) }

@@ -1,4 +1,3 @@
-// The site moved from the pre-rename YCode domain; keep old links and search results working.
 const LEGACY_HOSTS = new Set(['ycode.agentscience.com.cn']);
 const CANONICAL_HOST = 'tandock.agentscience.com.cn';
 
@@ -10,7 +9,6 @@ export default {
       return Response.redirect(url.toString(), 301);
     }
 
-    // Only overview films need the byte-range handling below; everything else is served as-is.
     if (!/^\/assets\/[^/]+\.mp4$/.test(url.pathname)) return env.ASSETS.fetch(request);
 
     const asset = await env.ASSETS.fetch(new Request(request.url, { method: request.method }));

@@ -1,8 +1,6 @@
 import SwiftUI
 import TandockCore
 
-/// Session tabs that live in the canvas top bar for every layout. In split layouts a tab may be
-/// off the canvas; selecting it swaps it into the focused pane.
 struct TerminalSessionTabBar: View {
     nonisolated static let pickerID = "new-session-picker"
     private static let regularTabWidth: CGFloat = 190
@@ -62,7 +60,6 @@ struct TerminalSessionTabBar: View {
         .fixedSize()
     }
 
-    /// Hairline between two flat tabs; hidden next to a filled tab, which already has its own edge.
     private func separator(between left: String, and right: String) -> some View {
         let visible = model.visibleSessionIDs
         let filled = { (id: String) in id == selectedID || visible.contains(id) || id == hoveredID }

@@ -124,8 +124,6 @@ public final class TandockAgentSessionService {
                 }
                 let runID = trace.runID
                 let plan = try await launchPlan(profile: profile, session: row, project: project, mode: mode, proxy: settings.proxy, runID: runID, newAgentSessionID: newNativeID, startupTrace: trace)
-                // The baseline must predate the agent's first edit. It normally finishes while the plan
-                // is built; a backed-up checkpoint queue delays the launch by at most the budget.
                 if !(await initialCheckpoint.wait(atMost: Self.initialCheckpointBudget)) {
                     trace.mark("checkpoint.launch_before_baseline")
                 }

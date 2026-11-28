@@ -300,7 +300,6 @@ struct TerminalCanvasTransitionTests {
         #expect(window.contentView?.hitTest(canvas.convert(interior, to: nil)) !== splitter)
         let start = canvas.convert(leading, to: nil)
         let end = vertical ? NSPoint(x: start.x + distance, y: start.y) : NSPoint(x: start.x, y: start.y - distance)
-        // The hosting view resets unclaimed cursor updates to an arrow, so the splitter must answer them itself.
         let resizeCursor: NSCursor = vertical ? .resizeLeftRight : .resizeUpDown
         #expect(splitter.trackingAreas.contains { $0.options.contains(.cursorUpdate) })
         NSCursor.arrow.set()
