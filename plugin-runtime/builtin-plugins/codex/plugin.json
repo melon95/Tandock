@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "id": "codex",
+  "name": "Codex CLI",
+  "version": "1.0.0",
+  "icon": "codex.svg",
+  "default_roles": ["plan", "implement", "review"],
+  "detect": {
+    "binary": "codex",
+    "version_args": ["--version"],
+    "login_command": ["codex", "login"]
+  },
+  "transport": {
+    "type": "adapter_stdio",
+    "command": ["bun", "run", "./adapter.ts"]
+  },
+  "capabilities": {
+    "read_only_mode": true,
+    "resume_session": true,
+    "mid_run_steer": true,
+    "pty_fallback": {
+      "command": ["codex"]
+    }
+  },
+  "custom_actions": [
+    {
+      "id": "reasoning_effort",
+      "label": "Reasoning Effort",
+      "kind": "select",
+      "options": ["low", "medium", "high"]
+    }
+  ]
+}

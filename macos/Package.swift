@@ -5,9 +5,11 @@ let package = Package(
     name: "TandockNative",
     platforms: [.macOS(.v14)],
     products: [
+        .library(name: "TandockEngine", targets: ["TandockEngine"]),
         .library(name: "TandockCore", targets: ["TandockCore"]),
         .library(name: "TandockEditorSupport", targets: ["TandockEditorSupport"]),
         .executable(name: "TandockApp", targets: ["TandockApp"]),
+        .executable(name: "tandockd", targets: ["TandockDaemon"]),
         .executable(name: "tandock", targets: ["TandockCLI"]),
         .executable(name: "tandock-mcp", targets: ["TandockMCP"]),
         .executable(name: "tandock-notify", targets: ["TandockNotify"]),
@@ -24,7 +26,13 @@ let package = Package(
     ],
     targets: [
         .systemLibrary(name: "CSQLite", path: "Core/CSQLite"),
-        .target(name: "TandockCore", dependencies: ["CSQLite", "SwiftTerm", "TOMLKit"], path: "Core/Sources/TandockCore"),
+        .target(name: "TandockEngine", dependencies: ["CSQLite"], path: "Engine/Sources/TandockEngine"),
+        .target(name: "TandockCore", dependencies: ["TandockEngine", "CSQLite", "SwiftTerm", "TOMLKit"], path: "Core/Sources/TandockCore"),
+        .executableTarget(
+            name: "TandockDaemon",
+            dependencies: ["TandockEngine"],
+            path: "Daemon/Sources/TandockDaemon"
+        ),
         .target(
             name: "TandockEditorSupport",
             dependencies: [.product(name: "Markdown", package: "swift-markdown")],
@@ -83,6 +91,11 @@ let package = Package(
             name: "TandockAppTests",
             dependencies: ["TandockApp"],
             path: "Tests/TandockAppTests"
+        ),
+        .testTarget(
+            name: "TandockEngineTests",
+            dependencies: ["TandockEngine"],
+            path: "Tests/TandockEngineTests"
         ),
         .testTarget(
             name: "TandockCoreTests",

@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "id": "claude-code",
+  "name": "Claude Code",
+  "version": "1.0.0",
+  "icon": "claude.svg",
+  "default_roles": ["implement", "plan"],
+  "detect": {
+    "binary": "claude",
+    "version_args": ["--version"],
+    "login_command": ["claude", "login"]
+  },
+  "transport": {
+    "type": "adapter_stdio",
+    "command": ["bun", "run", "./adapter.ts"]
+  },
+  "capabilities": {
+    "read_only_mode": true,
+    "resume_session": true,
+    "mid_run_steer": true,
+    "pty_fallback": {
+      "command": ["claude"]
+    }
+  },
+  "custom_actions": [
+    {
+      "id": "compact",
+      "label": "Compact Context",
+      "description": "Ask Claude Code to compact conversation context",
+      "kind": "command"
+    },
+    {
+      "id": "permission_mode",
+      "label": "Permission Mode",
+      "kind": "select",
+      "options": ["plan", "acceptEdits", "bypassPermissions"]
+    }
+  ]
+}

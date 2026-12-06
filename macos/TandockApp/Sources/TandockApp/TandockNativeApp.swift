@@ -74,6 +74,10 @@ struct TandockNativeApp: App {
                     postTandockWindowCommand(.newTandockSession)
                 }
                 .keyboardShortcut("n")
+                Button("切换待办 / 终端工作台") {
+                    postTandockWindowCommand(.toggleTandockWorkbenchMode)
+                }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
                 Divider()
                 Button(commandLocalization.l10n.text("showHideProjectSidebar")) {
                     postTandockWindowCommand(.toggleTandockProjectSidebar)
@@ -190,13 +194,16 @@ extension Notification.Name {
     static let toggleTandockInspector = Notification.Name("dev.ycode.native.toggle-inspector")
     static let showTandockCommandPalette = Notification.Name("dev.ycode.native.show-command-palette")
     static let saveTandockEditorFile = Notification.Name("dev.ycode.native.save-editor-file")
+    static let toggleTandockWorkbenchMode = Notification.Name("dev.ycode.native.toggle-workbench-mode")
     static let tandockAppearanceSettingsChanged = Notification.Name("dev.ycode.native.appearance-settings-changed")
 }
 
 private struct NativeRootView: View {
     @StateObject private var model: WorkspaceModel
+    @StateObject private var taskWorkbenchModel: TaskWorkbenchModel
     private let lockedProjectID: String?
     private let windowToken: String
+    @State private var workbenchMode: TandockWorkbenchMode = .terminal
     @State private var showingBuildInfo = false
     @State private var pendingDelete: ProjectRecord?
     @State private var pendingArchive: SessionMetadata?
@@ -212,7 +219,9 @@ private struct NativeRootView: View {
     @State private var dropRejection: String?
 
     init(initialProjectID: String? = nil, lockedProjectID: String? = nil, windowToken: String? = nil) {
-        _model = StateObject(wrappedValue: WorkspaceModel(initialProjectID: initialProjectID, lockedProjectID: lockedProjectID))
+        let workspace = WorkspaceModel(initialProjectID: initialProjectID, lockedProjectID: lockedProjectID)
+        _model = StateObject(wrappedValue: workspace)
+        _taskWorkbenchModel = StateObject(wrappedValue: TaskWorkbenchModel(dataRoot: workspace.dataRoot))
         self.lockedProjectID = lockedProjectID
         self.windowToken = windowToken ?? "main-\(UUID().uuidString)"
     }
@@ -227,7 +236,14 @@ private struct NativeRootView: View {
 
     private var baseWorkspace: some View {
         Group {
-            if model.projects.isEmpty {
+            if workbenchMode == .tasks, lockedProjectID == nil {
+                TaskWorkbenchView(
+                    model: taskWorkbenchModel,
+                    workbenchMode: $workbenchMode,
+                    isFullScreen: isFullScreen,
+                    onAddProject: openProjectPanel
+                )
+            } else if model.projects.isEmpty {
                 emptyWorkspace
             } else {
                 projectWorkspace
@@ -257,6 +273,13 @@ private struct NativeRootView: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                 Spacer()
+                if lockedProjectID == nil {
+                    TandockWorkbenchModeSwitcher(
+                        mode: $workbenchMode,
+                        attentionCount: taskWorkbenchModel.attentionTaskCount
+                    )
+                    .padding(.trailing, 10)
+                }
             }
             .padding(.leading, isFullScreen ? 13 : TandockMetrics.trafficLightWidth + 13)
             .frame(height: TandockMetrics.topBarHeight)
@@ -340,6 +363,12 @@ private struct NativeRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .newTandockSession)) { note in
             guard commandTargetsThisWindow(note) else { return }
             presentNewSession()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .toggleTandockWorkbenchMode)) { note in
+            guard commandTargetsThisWindow(note), lockedProjectID == nil else { return }
+            withAnimation(TandockMotion.contentSwap) {
+                workbenchMode = workbenchMode == .tasks ? .terminal : .tasks
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .requestFindTandockTerminal)) { note in
             guard commandTargetsThisWindow(note) else { return }
@@ -621,6 +650,13 @@ private struct NativeRootView: View {
                     .padding(.leading, 6)
             }
             Spacer(minLength: 8)
+
+            if lockedProjectID == nil {
+                TandockWorkbenchModeSwitcher(
+                    mode: $workbenchMode,
+                    attentionCount: taskWorkbenchModel.attentionTaskCount
+                )
+            }
 
             Button { showingCommandPalette = true } label: {
                 Image(systemName: "magnifyingglass")

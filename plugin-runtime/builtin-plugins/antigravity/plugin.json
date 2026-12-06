@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "id": "antigravity",
+  "name": "Antigravity CLI",
+  "version": "1.0.0",
+  "icon": "antigravity.svg",
+  "default_roles": ["plan", "implement", "verify", "review"],
+  "detect": {
+    "binary": "agy",
+    "version_args": ["--version"],
+    "login_command": ["agy", "acp", "--login"]
+  },
+  "transport": {
+    "type": "acp",
+    "command": ["agy", "acp", "--stdio"]
+  },
+  "capabilities": {
+    "read_only_mode": true,
+    "resume_session": true,
+    "mid_run_steer": true,
+    "pty_fallback": {
+      "command": ["agy"]
+    }
+  },
+  "custom_actions": [
+    {
+      "id": "model",
+      "label": "Switch Model",
+      "description": "Select Antigravity model for this step",
+      "kind": "select",
+      "options": [
+        "gemini-4-neon-medium",
+        "gemini-4-neon-high",
+        "gemini-4-carbon-medium",
+        "claude-sonnet-5-5-medium",
+        "claude-opus-5-5-medium"
+      ]
+    },
+    {
+      "id": "effort",
+      "label": "Reasoning Effort",
+      "description": "Set Antigravity reasoning effort",
+      "kind": "select",
+      "options": ["low", "medium", "high", "xhigh", "max"]
+    }
+  ]
+}

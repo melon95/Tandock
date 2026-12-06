@@ -40,10 +40,10 @@ echo "Development signing identity: $DEV_SIGNING_IDENTITY"
 
 
 
-mkdir -p "$APP_CONTENTS/MacOS" "$APP_CONTENTS/Resources"
+mkdir -p "$APP_CONTENTS/MacOS" "$APP_CONTENTS/Resources" "$APP_CONTENTS/Helpers"
 cd "$NATIVE_DIR"
 swift build "${SWIFT_BUILD_ARGS[@]}" --disable-sandbox --scratch-path "$SCRATCH_DIR" --product TandockApp 2>&1 | tee "$BUILD_LOG"
-for product in TandockApp tandock tandock-mcp tandock-notify tandock-migrate; do
+for product in TandockApp tandock tandock-mcp tandock-notify tandock-migrate tandockd; do
   if [[ "$product" != "TandockApp" ]]; then
     swift build "${SWIFT_BUILD_ARGS[@]}" --disable-sandbox --scratch-path "$SCRATCH_DIR" --product "$product" 2>&1 | tee -a "$BUILD_LOG"
   fi
@@ -65,6 +65,13 @@ mkdir -p "$APP_CONTENTS/Resources/ThirdPartyNotices"
 cp "$NATIVE_DIR/Resources/IconSources/"*-LICENSE.txt "$APP_CONTENTS/Resources/ThirdPartyNotices/"
 cp "$NATIVE_DIR/Resources/ThirdPartyNotices/"*.txt "$APP_CONTENTS/Resources/ThirdPartyNotices/"
 cp "$BIN_DIR/tandock" "$BIN_DIR/tandock-mcp" "$BIN_DIR/tandock-notify" "$BIN_DIR/tandock-migrate" "$APP_CONTENTS/Resources/"
+cp "$BIN_DIR/tandockd" "$APP_CONTENTS/Helpers/tandockd"
+if [[ -d "$NATIVE_DIR/../plugin-runtime" ]]; then
+  rm -rf "$APP_CONTENTS/Resources/plugin-runtime"
+  mkdir -p "$APP_CONTENTS/Resources/plugin-runtime"
+  cp -R "$NATIVE_DIR/../plugin-runtime/src" "$NATIVE_DIR/../plugin-runtime/builtin-plugins" "$APP_CONTENTS/Resources/plugin-runtime/"
+  cp "$NATIVE_DIR/../plugin-runtime/package.json" "$NATIVE_DIR/../plugin-runtime/tsconfig.json" "$APP_CONTENTS/Resources/plugin-runtime/"
+fi
 for helper in tandock tandock-mcp tandock-notify tandock-migrate; do
   ln -sfn "$helper" "$APP_CONTENTS/Resources/${helper/tandock/ycode}"
 done
@@ -79,7 +86,7 @@ if [[ -d "$BIN_DIR/SwiftTerm_SwiftTerm.bundle" ]]; then
   rm -rf "$APP_CONTENTS/Resources/SwiftTerm_SwiftTerm.bundle" "$APP_BUNDLE/SwiftTerm_SwiftTerm.bundle"
   cp -R "$BIN_DIR/SwiftTerm_SwiftTerm.bundle" "$APP_CONTENTS/Resources/"
 fi
-chmod +x "$APP_CONTENTS/MacOS/TandockApp" "$APP_CONTENTS/Resources/tandock" "$APP_CONTENTS/Resources/tandock-mcp" "$APP_CONTENTS/Resources/tandock-notify" "$APP_CONTENTS/Resources/tandock-migrate"
+chmod +x "$APP_CONTENTS/MacOS/TandockApp" "$APP_CONTENTS/Resources/tandock" "$APP_CONTENTS/Resources/tandock-mcp" "$APP_CONTENTS/Resources/tandock-notify" "$APP_CONTENTS/Resources/tandock-migrate" "$APP_CONTENTS/Helpers/tandockd"
 SIGN=(/usr/bin/codesign --force --timestamp=none --sign "$DEV_SIGNING_IDENTITY")
 FRAMEWORK="$APP_CONTENTS/Frameworks/Sparkle.framework/Versions/B"
 if [[ -d "$FRAMEWORK" ]]; then
@@ -92,6 +99,7 @@ fi
 for helper in tandock tandock-mcp tandock-notify tandock-migrate; do
   "${SIGN[@]}" "$APP_CONTENTS/Resources/$helper"
 done
+"${SIGN[@]}" "$APP_CONTENTS/Helpers/tandockd"
 "${SIGN[@]}" "$APP_BUNDLE"
 /usr/bin/codesign --verify --deep --strict "$APP_BUNDLE"
 

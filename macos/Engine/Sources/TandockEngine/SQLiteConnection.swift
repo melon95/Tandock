@@ -1,11 +1,11 @@
 import CSQLite
 import Foundation
 
-final class SQLiteConnection {
-    private(set) var handle: OpaquePointer?
-    let path: String
+public final class SQLiteConnection {
+    public private(set) var handle: OpaquePointer?
+    public let path: String
 
-    init(path: String, readOnly: Bool = false) throws {
+    public init(path: String, readOnly: Bool = false) throws {
         self.path = path
         let flags = readOnly
             ? SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX
@@ -24,7 +24,7 @@ final class SQLiteConnection {
         if let handle { sqlite3_close(handle) }
     }
 
-    func execute(_ sql: String) throws {
+    public func execute(_ sql: String) throws {
         var error: UnsafeMutablePointer<CChar>?
         let result = sqlite3_exec(handle, sql, nil, nil, &error)
         guard result == SQLITE_OK else {
@@ -37,7 +37,7 @@ final class SQLiteConnection {
     }
 
     @discardableResult
-    func execute(_ sql: String, bindings: [SQLiteBinding]) throws -> Int {
+    public func execute(_ sql: String, bindings: [SQLiteBinding]) throws -> Int {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK else {
             throw currentError()
@@ -48,7 +48,7 @@ final class SQLiteConnection {
         return Int(sqlite3_changes(handle))
     }
 
-    func query<T>(
+    public func query<T>(
         _ sql: String,
         bindings: [SQLiteBinding] = [],
         map: (OpaquePointer) throws -> T
@@ -73,7 +73,7 @@ final class SQLiteConnection {
         }
     }
 
-    func scalarString(_ sql: String) throws -> String? {
+    public func scalarString(_ sql: String) throws -> String? {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK else {
             throw currentError()
@@ -86,7 +86,7 @@ final class SQLiteConnection {
         return String(cString: value)
     }
 
-    func scalarInt(_ sql: String) throws -> Int {
+    public func scalarInt(_ sql: String) throws -> Int {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK else {
             throw currentError()
@@ -96,11 +96,16 @@ final class SQLiteConnection {
         return Int(sqlite3_column_int64(statement, 0))
     }
 
-    func tableExists(_ name: String) throws -> Bool {
+    public func lastInsertRowID() -> Int64 {
+        guard let handle else { return 0 }
+        return Int64(sqlite3_last_insert_rowid(handle))
+    }
+
+    public func tableExists(_ name: String) throws -> Bool {
         try scalarInt("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=\(sqlLiteral(name))") > 0
     }
 
-    func columns(in table: String) throws -> Set<String> {
+    public func columns(in table: String) throws -> Set<String> {
         var statement: OpaquePointer?
         let sql = "PRAGMA table_info(\(sqlLiteral(table)))"
         guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK else {
@@ -116,7 +121,7 @@ final class SQLiteConnection {
         return result
     }
 
-    func backup(to destinationPath: String) throws {
+    public func backup(to destinationPath: String) throws {
         let destination = try SQLiteConnection(path: destinationPath)
         guard let backup = sqlite3_backup_init(destination.handle, "main", handle, "main") else {
             throw destination.currentError()
@@ -164,7 +169,7 @@ final class SQLiteConnection {
     }
 }
 
-enum SQLiteBinding {
+public enum SQLiteBinding {
     case text(String)
     case integer(Int64)
     case blob(Data)
@@ -173,24 +178,24 @@ enum SQLiteBinding {
 
 private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-func sqliteString(_ statement: OpaquePointer, column: Int32) -> String? {
+public func sqliteString(_ statement: OpaquePointer, column: Int32) -> String? {
     guard sqlite3_column_type(statement, column) != SQLITE_NULL,
           let value = sqlite3_column_text(statement, column) else { return nil }
     return String(cString: value)
 }
 
-func sqliteInt(_ statement: OpaquePointer, column: Int32) -> Int64? {
+public func sqliteInt(_ statement: OpaquePointer, column: Int32) -> Int64? {
     guard sqlite3_column_type(statement, column) != SQLITE_NULL else { return nil }
     return Int64(sqlite3_column_int64(statement, column))
 }
 
-func sqliteData(_ statement: OpaquePointer, column: Int32) -> Data? {
+public func sqliteData(_ statement: OpaquePointer, column: Int32) -> Data? {
     guard sqlite3_column_type(statement, column) != SQLITE_NULL else { return nil }
     let count = Int(sqlite3_column_bytes(statement, column))
     guard count > 0, let bytes = sqlite3_column_blob(statement, column) else { return Data() }
     return Data(bytes: bytes, count: count)
 }
 
-func sqlLiteral(_ value: String) -> String {
+public func sqlLiteral(_ value: String) -> String {
     "'" + value.replacingOccurrences(of: "'", with: "''") + "'"
 }
