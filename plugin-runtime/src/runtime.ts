@@ -376,13 +376,14 @@ export class PluginRuntimeHost {
     if (plugin.manifest.transport.type === "acp") {
       const acp = new ACPClient({
         command: plugin.manifest.transport.command,
+        modeArgs: plugin.manifest.transport.mode_args,
         cwd: params.cwd,
         env: mergedEnv,
         context: contextBase,
         onEvent: emitEvent,
         onTurnCompleted: emitCompleted,
       });
-      const sessionId = await acp.start(params.mode, params.prompt, resumeSessionId);
+      const sessionId = await acp.start(params.mode, params.prompt, resumeSessionId, params.model);
       this.sessions.set(sessionId, {
         providerSessionId: sessionId,
         pluginId: plugin.manifest.id,

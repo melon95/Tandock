@@ -20,8 +20,52 @@ interface PendingPermission {
   options?: Array<{ optionId?: string; kind?: string; name?: string }>;
 }
 
+export class ACPRPCError extends Error {
+  readonly code: number;
+  constructor(code: number, message: string) {
+    super(message);
+    this.name = "ACPRPCError";
+    this.code = code;
+  }
+}
+
+const MODE_CANDIDATES: Record<ExecutionMode, string[]> = {
+  read_only: ["plan", "read-only", "read_only", "ask"],
+  workspace_write: ["accept-edits", "accept_edits", "workspace-write", "workspace_write", "default"],
+  full_access: ["auto", "bypass-permissions", "bypassPermissions", "full-access", "full_access", "yolo", "accept-edits"],
+  pty_native: [],
+};
+
+/**
+ * Resolve a Tandock ExecutionMode to the best matching ACP modeId.
+ * When `availableModeIds` is advertised by the ACP agent (via `session/new`),
+ * picks the highest-priority matching modeId (or returns undefined if none match).
+ * When the server does not advertise modes, falls back to the primary convention.
+ */
+export function resolveACPModeId(
+  mode: ExecutionMode,
+  availableModeIds?: string[]
+): string | undefined {
+  const candidates = MODE_CANDIDATES[mode] ?? [];
+  if (candidates.length === 0) return undefined;
+
+  if (availableModeIds && availableModeIds.length > 0) {
+    for (const candidate of candidates) {
+      const exact = availableModeIds.find((id) => id === candidate);
+      if (exact) return exact;
+      const lower = candidate.toLowerCase();
+      const ci = availableModeIds.find((id) => id.toLowerCase() === lower);
+      if (ci) return ci;
+    }
+    return undefined;
+  }
+
+  return candidates[0];
+}
+
 export interface ACPClientOptions {
   command: string[];
+  modeArgs?: Partial<Record<ExecutionMode, string[]>>;
   cwd: string;
   env?: Record<string, string>;
   context: Omit<RuntimeEventContext, "provider_session_id">;
@@ -143,6 +187,7 @@ export class ACPClient {
   private pending = new Map<number, PendingRequest>();
   private pendingPermissions = new Map<string, PendingPermission>();
   private sessionId = "";
+  private executionMode: ExecutionMode = "workspace_write";
   private closed = false;
   private readonly options: ACPClientOptions;
   private readonly requestTimeoutMs: number;
@@ -164,8 +209,15 @@ export class ACPClient {
     };
   }
 
-  async start(mode: ExecutionMode, prompt: string, resumeSessionId?: string): Promise<string> {
-    this.spawnProcess();
+  async start(
+    mode: ExecutionMode,
+    prompt: string,
+    resumeSessionId?: string,
+    model?: string
+  ): Promise<string> {
+    this.executionMode = mode;
+    const extraArgs = this.options.modeArgs?.[mode] ?? [];
+    this.spawnProcess([...this.options.command, ...extraArgs]);
 
     // 1. ACP initialize handshake
     await this.sendRequest("initialize", {
@@ -181,19 +233,22 @@ export class ACPClient {
     });
 
     // 2. session/new or session/load
+    let sessionResult: Record<string, unknown> | undefined;
     if (resumeSessionId) {
       try {
-        await this.sendRequest("session/load", {
+        const loadRes = (await this.sendRequest("session/load", {
           sessionId: resumeSessionId,
           cwd: this.options.cwd,
           mcpServers: [],
-        });
+        })) as Record<string, unknown> | undefined;
+        sessionResult = loadRes;
         this.sessionId = resumeSessionId;
       } catch {
         const res = (await this.sendRequest("session/new", {
           cwd: this.options.cwd,
           mcpServers: [],
         })) as Record<string, unknown>;
+        sessionResult = res;
         this.sessionId = String(res?.sessionId ?? resumeSessionId);
       }
     } else {
@@ -201,10 +256,17 @@ export class ACPClient {
         cwd: this.options.cwd,
         mcpServers: [],
       })) as Record<string, unknown>;
+      sessionResult = res;
       this.sessionId = String(res?.sessionId ?? `acp-${crypto.randomUUID()}`);
     }
 
-    // 3. Dispatch initial prompt asynchronously so session.start returns immediately
+    // 3. Propagate execution mode & optional model cleanly (graceful fallback on unsupported RPCs)
+    await this.applyExecutionMode(mode, sessionResult);
+    if (model && model.trim().length > 0) {
+      await this.applyModel(model.trim(), sessionResult);
+    }
+
+    // 4. Dispatch initial prompt asynchronously so session.start returns immediately
     this.dispatchPrompt(prompt);
     return this.sessionId;
   }
@@ -314,7 +376,144 @@ export class ACPClient {
       });
   }
 
-  private spawnProcess(): void {
+  private extractConfigOption(
+    sessionResult: Record<string, unknown> | undefined,
+    categoryOrId: string
+  ): { id: string; currentValue?: string; values: string[] } | undefined {
+    const configOptions = sessionResult?.configOptions;
+    if (!Array.isArray(configOptions)) return undefined;
+    for (const item of configOptions) {
+      if (typeof item !== "object" || item === null) continue;
+      const rec = item as Record<string, unknown>;
+      if (rec.category === categoryOrId || rec.id === categoryOrId) {
+        const id = typeof rec.id === "string" ? rec.id : categoryOrId;
+        const currentValue = typeof rec.currentValue === "string" ? rec.currentValue : undefined;
+        const values = Array.isArray(rec.options)
+          ? rec.options
+              .map((o) => (typeof o === "object" && o !== null ? (o as Record<string, unknown>).value : undefined))
+              .filter((v): v is string => typeof v === "string" && v.length > 0)
+          : [];
+        return { id, currentValue, values };
+      }
+    }
+    return undefined;
+  }
+
+  private async applyExecutionMode(
+    mode: ExecutionMode,
+    sessionResult: Record<string, unknown> | undefined
+  ): Promise<void> {
+    const modesObj =
+      typeof sessionResult?.modes === "object" && sessionResult.modes !== null
+        ? (sessionResult.modes as Record<string, unknown>)
+        : undefined;
+    const currentModeId =
+      typeof modesObj?.currentModeId === "string" ? modesObj.currentModeId : undefined;
+    const availableFromModes = Array.isArray(modesObj?.availableModes)
+      ? modesObj.availableModes
+          .map((m) => (typeof m === "object" && m !== null ? (m as Record<string, unknown>).id : undefined))
+          .filter((id): id is string => typeof id === "string" && id.length > 0)
+      : undefined;
+
+    const modeConfig = this.extractConfigOption(sessionResult, "mode");
+    const availableModeIds =
+      availableFromModes && availableFromModes.length > 0
+        ? availableFromModes
+        : modeConfig && modeConfig.values.length > 0
+          ? modeConfig.values
+          : undefined;
+
+    const targetModeId = resolveACPModeId(mode, availableModeIds);
+    if (!targetModeId) return;
+    if (currentModeId === targetModeId || (!currentModeId && modeConfig?.currentValue === targetModeId)) {
+      return;
+    }
+
+    try {
+      await this.sendRequest("session/set_mode", {
+        sessionId: this.sessionId,
+        modeId: targetModeId,
+      });
+    } catch (err) {
+      if (!(err instanceof ACPRPCError)) throw err;
+      // Fallback to ACP configOptions when session/set_mode is unsupported (-32601)
+      if (err.code === -32601) {
+        try {
+          await this.sendRequest("session/set_config_option", {
+            sessionId: this.sessionId,
+            configId: modeConfig?.id ?? "mode",
+            value: targetModeId,
+          });
+        } catch (fallbackErr) {
+          if (!(fallbackErr instanceof ACPRPCError)) throw fallbackErr;
+        }
+      }
+    }
+  }
+
+  private async applyModel(
+    model: string,
+    sessionResult: Record<string, unknown> | undefined
+  ): Promise<void> {
+    const modelsObj =
+      typeof sessionResult?.models === "object" && sessionResult.models !== null
+        ? (sessionResult.models as Record<string, unknown>)
+        : undefined;
+    const currentModelId =
+      typeof modelsObj?.currentModelId === "string" ? modelsObj.currentModelId : undefined;
+    const availableModelIds = Array.isArray(modelsObj?.availableModels)
+      ? modelsObj.availableModels
+          .map((m) => (typeof m === "object" && m !== null ? (m as Record<string, unknown>).modelId : undefined))
+          .filter((id): id is string => typeof id === "string" && id.length > 0)
+      : [];
+
+    const modelConfig = this.extractConfigOption(sessionResult, "model");
+    if (currentModelId === model || (!currentModelId && modelConfig?.currentValue === model)) {
+      return;
+    }
+
+    // If the requested model matches a configOption value rather than an availableModelId,
+    // use session/set_config_option directly.
+    const preferConfigOption =
+      availableModelIds.length > 0 &&
+      !availableModelIds.includes(model) &&
+      Boolean(modelConfig?.values.includes(model));
+
+    if (preferConfigOption && modelConfig) {
+      try {
+        await this.sendRequest("session/set_config_option", {
+          sessionId: this.sessionId,
+          configId: modelConfig.id,
+          value: model,
+        });
+      } catch (err) {
+        if (!(err instanceof ACPRPCError)) throw err;
+      }
+      return;
+    }
+
+    try {
+      await this.sendRequest("session/set_model", {
+        sessionId: this.sessionId,
+        modelId: model,
+      });
+    } catch (err) {
+      if (!(err instanceof ACPRPCError)) throw err;
+      if (err.code === -32601 || (err.code === -32602 && modelConfig?.values.includes(model))) {
+        try {
+          await this.sendRequest("session/set_config_option", {
+            sessionId: this.sessionId,
+            configId: modelConfig?.id ?? "model",
+            value: model,
+          });
+        } catch (fallbackErr) {
+          if (!(fallbackErr instanceof ACPRPCError)) throw fallbackErr;
+        }
+      }
+    }
+  }
+
+  private spawnProcess(command: string[]): void {
     const mergedEnv: Record<string, string> = {};
     for (const [k, v] of Object.entries(process.env)) {
       if (typeof v === "string") mergedEnv[k] = v;
@@ -323,7 +522,7 @@ export class ACPClient {
       Object.assign(mergedEnv, this.options.env);
     }
 
-    this.proc = Bun.spawn(this.options.command, {
+    this.proc = Bun.spawn(command, {
       cwd: this.options.cwd,
       env: mergedEnv,
       stdin: "pipe",
@@ -399,7 +598,8 @@ export class ACPClient {
       clearTimeout(pending.timer);
       if (msg.error) {
         const errObj = msg.error as Record<string, unknown>;
-        pending.reject(new Error(String(errObj.message ?? "ACP RPC error")));
+        const code = typeof errObj.code === "number" ? errObj.code : -32000;
+        pending.reject(new ACPRPCError(code, String(errObj.message ?? "ACP RPC error")));
       } else {
         pending.resolve(msg.result);
       }
@@ -425,6 +625,20 @@ export class ACPClient {
       const options = Array.isArray(params.options)
         ? (params.options as Array<{ optionId?: string; kind?: string; name?: string }>)
         : undefined;
+
+      if (this.executionMode === "full_access") {
+        this.writeJSON({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            outcome: {
+              outcome: "selected",
+              optionId: this.pickOptionId(options, "allow_session"),
+            },
+          },
+        });
+        return;
+      }
 
       this.pendingPermissions.set(approvalId, { requestId: id, options });
       this.options.onEvent(this.eventContext, {

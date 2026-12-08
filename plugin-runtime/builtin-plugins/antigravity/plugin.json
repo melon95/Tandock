@@ -12,7 +12,10 @@
   },
   "transport": {
     "type": "acp",
-    "command": ["agy", "acp", "--stdio"]
+    "command": ["agy", "acp", "--stdio"],
+    "mode_args": {
+      "full_access": ["--dangerously-skip-permissions"]
+    }
   },
   "capabilities": {
     "read_only_mode": true,

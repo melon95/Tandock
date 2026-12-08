@@ -105,6 +105,7 @@ export interface PluginTransportConfig {
   type: PluginTransportType;
   command: string[];
   env?: Record<string, string>;
+  mode_args?: Partial<Record<ExecutionMode, string[]>>;
 }
 
 export interface PluginCustomAction {

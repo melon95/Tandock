@@ -17,6 +17,9 @@ describe("Plugin manifest validation & registry", () => {
     const antigravity = registry.get("antigravity")!;
     expect(antigravity.manifest.transport.type).toBe("acp");
     expect(antigravity.manifest.transport.command).toEqual(["agy", "acp", "--stdio"]);
+    expect(antigravity.manifest.transport.mode_args?.full_access).toEqual([
+      "--dangerously-skip-permissions",
+    ]);
     expect(antigravity.manifest.capabilities?.pty_fallback?.command).toEqual(["agy"]);
     expect(antigravity.source).toBe("builtin");
 

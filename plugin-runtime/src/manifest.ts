@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type {
+  ExecutionMode,
   LoadedPlugin,
   PluginCapabilities,
   PluginCustomAction,
@@ -12,6 +13,12 @@ import type {
 } from "./protocol";
 
 const VALID_TRANSPORTS = new Set<PluginTransportType>(["acp", "adapter_stdio", "pty"]);
+const VALID_EXECUTION_MODES = new Set<ExecutionMode>([
+  "read_only",
+  "workspace_write",
+  "full_access",
+  "pty_native",
+]);
 
 export class ManifestValidationError extends Error {
   constructor(message: string) {
@@ -108,6 +115,26 @@ export function validatePluginManifest(raw: unknown, filePath = "<memory>"): Plu
       transportEnv[k] = v;
     }
   }
+  let transportModeArgs: Partial<Record<ExecutionMode, string[]>> | undefined;
+  if (raw.transport.mode_args !== undefined) {
+    if (!isRecord(raw.transport.mode_args)) {
+      throw new ManifestValidationError(`${filePath}: transport.mode_args must be an object`);
+    }
+    transportModeArgs = {};
+    for (const [modeKey, argsVal] of Object.entries(raw.transport.mode_args)) {
+      if (!VALID_EXECUTION_MODES.has(modeKey as ExecutionMode)) {
+        throw new ManifestValidationError(
+          `${filePath}: transport.mode_args.${modeKey} is not a valid execution mode`
+        );
+      }
+      if (!isStringArray(argsVal)) {
+        throw new ManifestValidationError(
+          `${filePath}: transport.mode_args.${modeKey} must be a string array`
+        );
+      }
+      transportModeArgs[modeKey as ExecutionMode] = argsVal;
+    }
+  }
 
   let capabilities: PluginCapabilities | undefined;
   if (raw.capabilities !== undefined) {
@@ -193,6 +220,7 @@ export function validatePluginManifest(raw: unknown, filePath = "<memory>"): Plu
       type: transportType as PluginTransportType,
       command: raw.transport.command,
       env: transportEnv,
+      mode_args: transportModeArgs,
     },
     capabilities,
     custom_actions: customActions,
