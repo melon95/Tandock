@@ -105,6 +105,26 @@ public final class TandockDaemonClient: @unchecked Sendable {
         )
     }
 
+    public func saveWorkflow(
+        _ workflow: TandockWorkflowDefinition,
+        projectID: String? = nil
+    ) throws -> WorkflowSaveResult {
+        try call(
+            method: "workflow.save",
+            params: WorkflowSaveParams(workflow: workflow, projectID: projectID)
+        )
+    }
+
+    public func deleteWorkflow(
+        id: String,
+        projectID: String? = nil
+    ) throws -> WorkflowDeleteResult {
+        try call(
+            method: "workflow.delete",
+            params: WorkflowDeleteParams(id: id, projectID: projectID)
+        )
+    }
+
     public func approveStepGate(_ params: StepApproveGateParams) throws -> StepApproveGateResult {
         try call(method: "step.approveGate", params: params)
     }

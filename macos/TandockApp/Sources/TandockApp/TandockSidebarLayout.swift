@@ -50,14 +50,29 @@ final class TandockSidebarPresentation: ObservableObject {
 
 struct TandockSidebarLayout<Sidebar: View, Detail: View>: View {
     @ObservedObject var presentation: TandockSidebarPresentation
+    var minWidth: CGFloat = TandockMetrics.sidebarMinWidth
     @ViewBuilder var sidebar: Sidebar
     @ViewBuilder var detail: Detail
-    @State private var requestedWidth = TandockMetrics.sidebarWidth
+    @State private var requestedWidth: CGFloat
     @State private var dragStartWidth: CGFloat?
+
+    init(
+        presentation: TandockSidebarPresentation,
+        defaultWidth: CGFloat = TandockMetrics.sidebarWidth,
+        minWidth: CGFloat = TandockMetrics.sidebarMinWidth,
+        @ViewBuilder sidebar: () -> Sidebar,
+        @ViewBuilder detail: () -> Detail
+    ) {
+        self.presentation = presentation
+        self.minWidth = minWidth
+        self.sidebar = sidebar()
+        self.detail = detail()
+        _requestedWidth = State(initialValue: max(defaultWidth, minWidth))
+    }
 
     var body: some View {
         GeometryReader { proxy in
-            let width = min(requestedWidth, max(TandockMetrics.sidebarMinWidth,
+            let width = min(requestedWidth, max(minWidth,
                                                proxy.size.width - TandockMetrics.canvasMinWidth))
             ZStack(alignment: .leading) {
                 HStack(spacing: 0) {
@@ -103,9 +118,9 @@ struct TandockSidebarLayout<Sidebar: View, Detail: View>: View {
             .gesture(DragGesture(minimumDistance: 1)
                 .onChanged { value in
                     if dragStartWidth == nil { dragStartWidth = width }
-                    requestedWidth = min(max(TandockMetrics.sidebarMinWidth,
+                    requestedWidth = min(max(minWidth,
                                              (dragStartWidth ?? width) + value.translation.width),
-                                         max(TandockMetrics.sidebarMinWidth, availableWidth - TandockMetrics.canvasMinWidth))
+                                         max(minWidth, availableWidth - TandockMetrics.canvasMinWidth))
                 }
                 .onEnded { _ in dragStartWidth = nil })
             .onHover { inside in

@@ -224,6 +224,74 @@ public struct WorkflowListResult: Codable, Equatable, Sendable {
     }
 }
 
+public enum TandockWorkflowError: Error, LocalizedError, Equatable, Sendable {
+    case invalidID(String)
+    case emptyName
+    case emptySteps
+    case invalidStep(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case let .invalidID(id): "Invalid workflow id: \(id)"
+        case .emptyName: "Workflow name must not be empty"
+        case .emptySteps: "Workflow must contain at least one step"
+        case let .invalidStep(reason): "Invalid workflow step: \(reason)"
+        }
+    }
+}
+
+public struct WorkflowSaveParams: Codable, Equatable, Sendable {
+    public let workflow: TandockWorkflowDefinition
+    public let projectID: String?
+
+    public init(workflow: TandockWorkflowDefinition, projectID: String? = nil) {
+        self.workflow = workflow
+        self.projectID = projectID
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case workflow
+        case projectID = "project_id"
+    }
+}
+
+public struct WorkflowSaveResult: Codable, Equatable, Sendable {
+    public let workflow: TandockWorkflowDefinition
+    public let workflows: [TandockWorkflowDefinition]
+
+    public init(workflow: TandockWorkflowDefinition, workflows: [TandockWorkflowDefinition]) {
+        self.workflow = workflow
+        self.workflows = workflows
+    }
+}
+
+public struct WorkflowDeleteParams: Codable, Equatable, Sendable {
+    public let id: String
+    public let projectID: String?
+
+    public init(id: String, projectID: String? = nil) {
+        self.id = id
+        self.projectID = projectID
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case projectID = "project_id"
+    }
+}
+
+public struct WorkflowDeleteResult: Codable, Equatable, Sendable {
+    public let id: String
+    public let deleted: Bool
+    public let workflows: [TandockWorkflowDefinition]
+
+    public init(id: String, deleted: Bool, workflows: [TandockWorkflowDefinition]) {
+        self.id = id
+        self.deleted = deleted
+        self.workflows = workflows
+    }
+}
+
 public struct StepApproveGateParams: Codable, Equatable, Sendable {
     public let todoID: String
     public let stepID: String

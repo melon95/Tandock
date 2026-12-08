@@ -279,7 +279,8 @@ public final class TandockTaskRepository: @unchecked Sendable {
         providerSessionID: String?? = nil,
         attemptCount: Int? = nil,
         startedAtMilliseconds: Int64?? = nil,
-        finishedAtMilliseconds: Int64?? = nil
+        finishedAtMilliseconds: Int64?? = nil,
+        modelID: String?? = nil
     ) throws -> TandockTaskStep {
         try transaction {
             let current = try fetchStep(id: id)
@@ -288,11 +289,12 @@ public final class TandockTaskRepository: @unchecked Sendable {
             let resolvedAttempts = attemptCount ?? current.attemptCount
             let resolvedStarted = startedAtMilliseconds ?? current.startedAtMilliseconds
             let resolvedFinished = finishedAtMilliseconds ?? current.finishedAtMilliseconds
+            let resolvedModelID = modelID ?? current.modelID
 
             try database.execute("""
                 UPDATE task_steps
                 SET status = ?, provider_session_id = ?, attempt_count = ?,
-                    started_at = ?, finished_at = ?
+                    started_at = ?, finished_at = ?, model_id = ?
                 WHERE id = ?
                 """, bindings: [
                     .text(resolvedStatus.rawValue),
@@ -300,6 +302,7 @@ public final class TandockTaskRepository: @unchecked Sendable {
                     .integer(Int64(resolvedAttempts)),
                     resolvedStarted.map(SQLiteBinding.integer) ?? .null,
                     resolvedFinished.map(SQLiteBinding.integer) ?? .null,
+                    resolvedModelID.map(SQLiteBinding.text) ?? .null,
                     .text(id)
                 ])
             return try fetchStep(id: id)

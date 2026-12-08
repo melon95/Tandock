@@ -97,6 +97,11 @@ public final class TandockDaemonDispatcher: Sendable {
                 id: responseID,
                 error: JSONRPCError(code: JSONRPCError.validationError, message: worktreeError.localizedDescription)
             )
+        } catch let workflowError as TandockWorkflowError {
+            return JSONRPCResponse(
+                id: responseID,
+                error: JSONRPCError(code: JSONRPCError.validationError, message: workflowError.localizedDescription)
+            )
         } catch let runtimeError as BunPluginRuntimeError {
             let code: Int
             switch runtimeError {
@@ -291,13 +296,44 @@ public final class TandockDaemonDispatcher: Sendable {
             )
             return try .fromEncodable(result)
 
+        case "workflow.save":
+            let parsed = try decodeRequiredParams(params, as: WorkflowSaveParams.self)
+            let saved = try TandockWorkflowLoader.saveWorkflow(
+                parsed.workflow,
+                in: paths.workflowsDirectory
+            )
+            let repoPath = parsed.projectID.flatMap { resolveProjectRepoPath(projectID: $0) }
+            let refreshed = TandockWorkflowLoader.loadWorkflows(
+                globalDirectory: paths.workflowsDirectory,
+                projectRepoPath: repoPath
+            )
+            return try .fromEncodable(
+                WorkflowSaveResult(workflow: saved, workflows: refreshed.workflows)
+            )
+
+        case "workflow.delete":
+            let parsed = try decodeRequiredParams(params, as: WorkflowDeleteParams.self)
+            let deleted = try TandockWorkflowLoader.deleteWorkflow(
+                id: parsed.id,
+                in: paths.workflowsDirectory
+            )
+            let repoPath = parsed.projectID.flatMap { resolveProjectRepoPath(projectID: $0) }
+            let refreshed = TandockWorkflowLoader.loadWorkflows(
+                globalDirectory: paths.workflowsDirectory,
+                projectRepoPath: repoPath
+            )
+            return try .fromEncodable(
+                WorkflowDeleteResult(id: parsed.id, deleted: deleted, workflows: refreshed.workflows)
+            )
+
         case "task.start":
             let parsed = try decodeRequiredParams(params, as: TaskStartParams.self)
             let started = try orchestrator.startStep(
                 todoID: parsed.todoID,
                 stepID: parsed.stepID,
                 cwdOverride: parsed.cwd,
-                promptOverride: parsed.prompt
+                promptOverride: parsed.prompt,
+                modelOverride: parsed.model
             )
             return try .fromEncodable(started)
 

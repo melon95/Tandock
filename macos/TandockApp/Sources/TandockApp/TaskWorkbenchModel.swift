@@ -62,6 +62,50 @@ public enum TaskLifecycleGroup: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+public enum TaskWorkbenchTab: Equatable, Hashable, Sendable {
+    case board
+    case task(String)
+
+    public var taskID: String? {
+        if case let .task(id) = self { return id }
+        return nil
+    }
+}
+
+public enum TaskBoardColumn: String, CaseIterable, Identifiable, Sendable {
+    case todo
+    case doing
+    case done
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .todo: "待开始"
+        case .doing: "正在进行"
+        case .done: "已完成"
+        }
+    }
+
+    public var subtitle: String? {
+        switch self {
+        case .doing: "需处理置顶"
+        case .todo, .done: nil
+        }
+    }
+}
+
+public enum TaskExecutionTarget: Hashable, Sendable {
+    case singlePlugin(String)
+    case workflow(String)
+}
+
+public enum ArtifactSaveState: Equatable, Sendable {
+    case idle
+    case saving
+    case saved
+}
+
 public enum TaskDetailDrawerTab: String, CaseIterable, Identifiable, Sendable {
     case artifacts
     case diff
@@ -71,9 +115,9 @@ public enum TaskDetailDrawerTab: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .artifacts: "Artifacts"
-        case .diff: "Diff"
-        case .proof: "Proof"
+        case .artifacts: "产物"
+        case .diff: "Diff 变更"
+        case .proof: "Proof 铁证"
         }
     }
 }
@@ -519,10 +563,26 @@ public final class TaskWorkbenchModel: ObservableObject {
 
     @Published public var globalFilter: TaskWorkbenchFilter = .all
     @Published public var selectedProjectID: String?
+    @Published public private(set) var openTabTaskIDs: [String] = []
+    @Published public private(set) var activeTab: TaskWorkbenchTab = .board
     @Published public var selectedTaskID: String?
     @Published public var selectedStepID: String?
+    @Published public private(set) var selectedStepIDByTaskID: [String: String] = [:]
+    @Published public var ptyModeByTaskID: [String: Bool] = [:]
+    @Published public var editedArtifactDrafts: [String: String] = [:]
+    @Published public private(set) var artifactSaveStateByID: [String: ArtifactSaveState] = [:]
+
+    // Quick Capture persisted defaults
+    @Published public var quickCaptureExecutionTarget: TaskExecutionTarget = .singlePlugin("antigravity")
+    @Published public var quickCaptureUseWorktree: Bool = false
+    @Published public private(set) var quickCaptureFocusRequestID: Int = 0
+
+    // Task detail right inspector visibility & per-step custom actions isolation
+    @Published public var detailInspectorVisible: Bool = true
+    @Published public private(set) var customActionOptionsByStepID: [String: [String: String]] = [:]
 
     @Published public private(set) var eventBlocks: [TaskEventStreamBlock] = []
+    @Published public private(set) var eventStreamRevision: Int = 0
     @Published public private(set) var taskProofs: [TaskProofRecord] = []
     @Published public private(set) var latestUsage: TaskUsageSummary?
 
@@ -536,11 +596,14 @@ public final class TaskWorkbenchModel: ObservableObject {
     private let gitService = TandockGitService()
     private let daemonBinaryResolver: @Sendable () -> URL?
     private let pollIntervalNanoseconds: UInt64
+    private let artifactSaveDebounceNanoseconds: UInt64
 
     private var rawEventsByTaskID: [String: [TandockStepEvent]] = [:]
     private var lastSeqByTaskID: [String: Int64] = [:]
     private var resolvedApprovals: [String: TandockApprovalDecision] = [:]
     private var pollingTask: Task<Void, Never>?
+    private var artifactSaveTasks: [String: Task<Void, Never>] = [:]
+    private var pendingArtifactPathsByID: [String: String] = [:]
     private var hasAttemptedAutoLaunch = false
 
     public init(
@@ -549,6 +612,7 @@ public final class TaskWorkbenchModel: ObservableObject {
         autoLaunchDaemon: Bool = true,
         timeoutSeconds: Int = 10,
         pollIntervalMilliseconds: UInt64 = 650,
+        artifactSaveDebounceMilliseconds: UInt64 = 400,
         daemonBinaryResolver: (@Sendable () -> URL?)? = nil
     ) {
         self.dataRoot = dataRoot.standardizedFileURL
@@ -562,11 +626,15 @@ public final class TaskWorkbenchModel: ObservableObject {
         self.autoLaunchDaemon = autoLaunchDaemon
         self.client = TandockDaemonClient(socketURL: resolvedSocket, timeoutSeconds: timeoutSeconds)
         self.pollIntervalNanoseconds = max(100, pollIntervalMilliseconds) * 1_000_000
+        self.artifactSaveDebounceNanoseconds = artifactSaveDebounceMilliseconds * 1_000_000
         self.daemonBinaryResolver = daemonBinaryResolver ?? Self.defaultDaemonBinaryResolver
     }
 
     deinit {
         pollingTask?.cancel()
+        for task in artifactSaveTasks.values {
+            task.cancel()
+        }
     }
 
     // MARK: - Computed Properties
@@ -577,6 +645,14 @@ public final class TaskWorkbenchModel: ObservableObject {
 
     public var inProgressTaskCount: Int {
         tasks.filter { lifecycleGroup(for: $0) == .inProgress }.count
+    }
+
+    public var todoTaskCount: Int {
+        tasks.filter { lifecycleGroup(for: $0) == .todo }.count
+    }
+
+    public var doneTaskCount: Int {
+        tasks.filter { lifecycleGroup(for: $0) == .done }.count
     }
 
     public var filteredTasks: [TandockTask] {
@@ -619,6 +695,76 @@ public final class TaskWorkbenchModel: ObservableObject {
         case .done:
             return .done
         }
+    }
+
+    public var projectScopedTasks: [TandockTask] {
+        tasks.filter { task in
+            if let selectedProjectID, task.projectID != selectedProjectID {
+                return false
+            }
+            return true
+        }
+    }
+
+    public func boardColumn(for task: TandockTask) -> TaskBoardColumn {
+        if task.status == .done {
+            return .done
+        }
+        if task.status == .doing || task.attentionState != .none {
+            return .doing
+        }
+        return .todo
+    }
+
+    public func boardTasks(for column: TaskBoardColumn) -> [TandockTask] {
+        let matches = projectScopedTasks.filter { boardColumn(for: $0) == column }
+        guard column == .doing else { return matches }
+        return matches.enumerated().sorted { lhs, rhs in
+            let leftRank = attentionSortRank(lhs.element.attentionState)
+            let rightRank = attentionSortRank(rhs.element.attentionState)
+            if leftRank != rightRank {
+                return leftRank < rightRank
+            }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
+    }
+
+    private func attentionSortRank(_ state: TandockAttentionState) -> Int {
+        switch state {
+        case .approvalNeeded: 0
+        case .gateWaiting: 1
+        case .failed: 2
+        case .reviewReady: 3
+        case .none: 4
+        }
+    }
+
+    public var openTabTasks: [TandockTask] {
+        openTabTaskIDs.compactMap { id in tasks.first { $0.id == id } }
+    }
+
+    public var multiStepWorkflows: [TandockWorkflowDefinition] {
+        workflows.filter { $0.id != TandockWorkflowLoader.singleStepID }
+    }
+
+    public func plugin(for pluginID: String) -> TandockPluginSummary? {
+        plugins.first { $0.id == pluginID }
+    }
+
+    public func taskCount(for projectID: String) -> Int {
+        tasks.filter { $0.projectID == projectID }.count
+    }
+
+    public func hasActiveWork(in projectID: String) -> Bool {
+        tasks.contains { $0.projectID == projectID && ($0.status == .doing || $0.attentionState != .none) }
+    }
+
+    public func isPTYMode(for todoID: String) -> Bool {
+        ptyModeByTaskID[todoID] ?? false
+    }
+
+    public func togglePTYMode(for todoID: String) {
+        ptyModeByTaskID[todoID] = !(ptyModeByTaskID[todoID] ?? false)
     }
 
     public func project(for projectID: String) -> TandockDaemonProjectSummary? {
@@ -817,18 +963,22 @@ public final class TaskWorkbenchModel: ObservableObject {
             for detail in details {
                 taskDetailsByID[detail.task.id] = detail
             }
-            // Prune removed tasks
+            // Prune removed tasks & closed tabs
             let validIDs = Set(taskIDs)
             taskDetailsByID = taskDetailsByID.filter { validIDs.contains($0.key) }
+            openTabTaskIDs.removeAll { !validIDs.contains($0) }
+            selectedStepIDByTaskID = selectedStepIDByTaskID.filter { validIDs.contains($0.key) }
 
             if let selectedTaskID {
                 if validIDs.contains(selectedTaskID) {
                     syncSelectedStep(for: selectedTaskID)
                     await pollTaskEvents(todoID: selectedTaskID)
                 } else {
-                    self.selectedTaskID = nil
-                    self.selectedStepID = nil
-                    recomputeActiveEventStream()
+                    if let fallbackID = openTabTaskIDs.last {
+                        await activateTaskTab(fallbackID)
+                    } else {
+                        activateBoardTab()
+                    }
                 }
             }
         } catch {
@@ -856,17 +1006,41 @@ public final class TaskWorkbenchModel: ObservableObject {
         }
     }
 
-    public func selectTask(_ todoID: String?) async {
-        selectedTaskID = todoID
+    // MARK: - Multi-Task Tab Management
+
+    public func openTaskTab(_ todoID: String) async {
+        if !openTabTaskIDs.contains(todoID) {
+            openTabTaskIDs.append(todoID)
+        }
+        await activateTaskTab(todoID)
+    }
+
+    public func activateBoardTab() {
+        activeTab = .board
+        selectedTaskID = nil
         selectedStepID = nil
         gitStatus = nil
         gitDiffByPath = [:]
         gitLineStats = [:]
         gitDiffError = nil
+        recomputeActiveEventStream()
+    }
 
-        guard let todoID else {
+    public func activateTaskTab(_ todoID: String) async {
+        if !openTabTaskIDs.contains(todoID) {
+            openTabTaskIDs.append(todoID)
+        }
+        activeTab = .task(todoID)
+        selectedTaskID = todoID
+        selectedStepID = selectedStepIDByTaskID[todoID]
+        gitStatus = nil
+        gitDiffByPath = [:]
+        gitLineStats = [:]
+        gitDiffError = nil
+
+        if taskDetailsByID[todoID] != nil {
+            syncSelectedStep(for: todoID)
             recomputeActiveEventStream()
-            return
         }
 
         let client = self.client
@@ -882,8 +1056,87 @@ public final class TaskWorkbenchModel: ObservableObject {
         }
     }
 
+    public func closeTaskTab(_ todoID: String) async {
+        guard let closedIndex = openTabTaskIDs.firstIndex(of: todoID) else { return }
+        openTabTaskIDs.remove(at: closedIndex)
+        ptyModeByTaskID.removeValue(forKey: todoID)
+
+        if activeTab == .task(todoID) {
+            if openTabTaskIDs.isEmpty {
+                activateBoardTab()
+            } else {
+                let nextIndex = min(closedIndex, openTabTaskIDs.count - 1)
+                await activateTaskTab(openTabTaskIDs[nextIndex])
+            }
+        }
+    }
+
+    @discardableResult
+    public func closeActiveTaskTabIfNeeded() async -> Bool {
+        guard case let .task(taskID) = activeTab else { return false }
+        await closeTaskTab(taskID)
+        return true
+    }
+
+    @discardableResult
+    public func handleTabShortcut(number: Int) async -> Bool {
+        if number == 1 {
+            activateBoardTab()
+            return true
+        }
+        guard number >= 2, number <= 9 else { return false }
+        let tabIndex = number - 2
+        guard tabIndex < openTabTaskIDs.count else { return false }
+        await activateTaskTab(openTabTaskIDs[tabIndex])
+        return true
+    }
+
+    public func requestQuickCaptureFocus() {
+        activateBoardTab()
+        quickCaptureFocusRequestID += 1
+    }
+
+    public func toggleDetailInspector() {
+        detailInspectorVisible.toggle()
+    }
+
+    // MARK: - Per-Step Custom Actions State
+
+    public func selectedCustomActionOption(
+        stepID: String,
+        actionID: String,
+        defaultOption: String? = nil
+    ) -> String? {
+        if let stored = customActionOptionsByStepID[stepID]?[actionID] {
+            return stored
+        }
+        return defaultOption
+    }
+
+    public func setSelectedCustomActionOption(stepID: String, actionID: String, value: String) {
+        var stepMap = customActionOptionsByStepID[stepID] ?? [:]
+        stepMap[actionID] = value
+        customActionOptionsByStepID[stepID] = stepMap
+    }
+
+    public func resolvedModelOption(forStepID stepID: String?) -> String? {
+        guard let stepID else { return nil }
+        return customActionOptionsByStepID[stepID]?["model"]
+    }
+
+    public func selectTask(_ todoID: String?) async {
+        if let todoID {
+            await openTaskTab(todoID)
+        } else {
+            activateBoardTab()
+        }
+    }
+
     public func selectStep(_ stepID: String) {
         selectedStepID = stepID
+        if let taskID = selectedTaskID {
+            selectedStepIDByTaskID[taskID] = stepID
+        }
         recomputeActiveEventStream()
     }
 
@@ -995,13 +1248,191 @@ public final class TaskWorkbenchModel: ObservableObject {
         }
     }
 
+    @discardableResult
+    public func createTask(
+        projectID: String,
+        title: String,
+        description: String = "",
+        execution: TaskExecutionTarget,
+        useWorktree: Bool = false,
+        executionMode: TandockStepExecutionMode = .workspaceWrite,
+        startImmediately: Bool = false,
+        openTab: Bool = false
+    ) async -> TandockTaskDetail? {
+        let detail: TandockTaskDetail?
+        switch execution {
+        case let .singlePlugin(pluginID):
+            detail = await createTask(
+                projectID: projectID,
+                title: title,
+                description: description,
+                workflowID: TandockWorkflowLoader.singleStepID,
+                useWorktree: useWorktree,
+                pluginID: pluginID,
+                executionMode: executionMode,
+                startImmediately: startImmediately
+            )
+        case let .workflow(workflowID):
+            detail = await createTask(
+                projectID: projectID,
+                title: title,
+                description: description,
+                workflowID: workflowID,
+                useWorktree: useWorktree,
+                executionMode: executionMode,
+                startImmediately: startImmediately
+            )
+        }
+        if let detail, openTab || startImmediately {
+            await openTaskTab(detail.task.id)
+        }
+        return detail
+    }
+
     public func loadWorkflows(for projectID: String? = nil) async {
         let client = self.client
         do {
             let result = try await runRPC { try client.listWorkflows(projectID: projectID) }
             workflows = result.workflows
         } catch {
-            // Keep existing workflows on transient error
+            let local = TandockWorkflowLoader.loadWorkflows(
+                globalDirectory: TandockDaemonPaths(dataRoot: dataRoot).workflowsDirectory,
+                projectRepoPath: projectID.flatMap { project(for: $0)?.repoPath }
+            )
+            workflows = local.workflows
+        }
+    }
+
+    @discardableResult
+    public func saveWorkflow(
+        _ definition: TandockWorkflowDefinition,
+        projectID: String? = nil
+    ) async -> TandockWorkflowDefinition? {
+        isSubmitting = true
+        defer { isSubmitting = false }
+
+        let client = self.client
+        let targetProjectID = projectID ?? selectedProjectID
+        do {
+            let result = try await runRPC { try client.saveWorkflow(definition, projectID: targetProjectID) }
+            workflows = result.workflows
+            errorMessage = nil
+            NotificationCenter.default.post(name: .tandockWorkflowsDidChange, object: nil)
+            return result.workflow
+        } catch {
+            if error is TandockDaemonTransportError {
+                // Offline fallback: write directly to <dataRoot>/workflows/<id>.json
+                do {
+                    let workflowsDir = TandockDaemonPaths(dataRoot: dataRoot).workflowsDirectory
+                    let saved = try TandockWorkflowLoader.saveWorkflow(definition, in: workflowsDir)
+                    let refreshed = TandockWorkflowLoader.loadWorkflows(globalDirectory: workflowsDir)
+                    workflows = refreshed.workflows
+                    errorMessage = nil
+                    NotificationCenter.default.post(name: .tandockWorkflowsDidChange, object: nil)
+                    return saved
+                } catch {
+                    errorMessage = error.localizedDescription
+                    return nil
+                }
+            }
+            handleRPCError(error)
+            return nil
+        }
+    }
+
+    @discardableResult
+    public func deleteWorkflow(
+        id: String,
+        projectID: String? = nil
+    ) async -> Bool {
+        isSubmitting = true
+        defer { isSubmitting = false }
+
+        let client = self.client
+        let targetProjectID = projectID ?? selectedProjectID
+        do {
+            let result = try await runRPC { try client.deleteWorkflow(id: id, projectID: targetProjectID) }
+            workflows = result.workflows
+            errorMessage = nil
+            NotificationCenter.default.post(name: .tandockWorkflowsDidChange, object: nil)
+            return result.deleted
+        } catch {
+            if error is TandockDaemonTransportError {
+                do {
+                    let workflowsDir = TandockDaemonPaths(dataRoot: dataRoot).workflowsDirectory
+                    let deleted = try TandockWorkflowLoader.deleteWorkflow(id: id, in: workflowsDir)
+                    let refreshed = TandockWorkflowLoader.loadWorkflows(globalDirectory: workflowsDir)
+                    workflows = refreshed.workflows
+                    errorMessage = nil
+                    NotificationCenter.default.post(name: .tandockWorkflowsDidChange, object: nil)
+                    return deleted
+                } catch {
+                    errorMessage = error.localizedDescription
+                    return false
+                }
+            }
+            handleRPCError(error)
+            return false
+        }
+    }
+
+    public func saveEditedArtifact(_ artifact: TandockTaskArtifact, content: String) {
+        editedArtifactDrafts[artifact.id] = content
+        artifactSaveTasks[artifact.id]?.cancel()
+
+        guard !artifact.filePath.isEmpty else {
+            artifactSaveStateByID[artifact.id] = .saved
+            return
+        }
+
+        let artifactID = artifact.id
+        let filePath = artifact.filePath
+        pendingArtifactPathsByID[artifactID] = filePath
+        artifactSaveStateByID[artifactID] = .saving
+        let debounceNanos = artifactSaveDebounceNanoseconds
+
+        artifactSaveTasks[artifactID] = Task { [weak self] in
+            if debounceNanos > 0 {
+                do {
+                    try await Task.sleep(nanoseconds: debounceNanos)
+                } catch {
+                    return
+                }
+            }
+            guard !Task.isCancelled else { return }
+            await Task.detached(priority: .utility) {
+                let url = URL(fileURLWithPath: filePath)
+                try? FileManager.default.createDirectory(
+                    at: url.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                try? Data(content.utf8).write(to: url, options: .atomic)
+            }.value
+            guard !Task.isCancelled else { return }
+            self?.artifactSaveTasks.removeValue(forKey: artifactID)
+            self?.pendingArtifactPathsByID.removeValue(forKey: artifactID)
+            self?.artifactSaveStateByID[artifactID] = .saved
+        }
+    }
+
+    public func flushPendingArtifactSaves() async {
+        let pendingIDs = Array(pendingArtifactPathsByID.keys)
+        for artifactID in pendingIDs {
+            artifactSaveTasks[artifactID]?.cancel()
+            artifactSaveTasks.removeValue(forKey: artifactID)
+            guard let filePath = pendingArtifactPathsByID.removeValue(forKey: artifactID),
+                  let content = editedArtifactDrafts[artifactID] else {
+                continue
+            }
+            await Task.detached(priority: .utility) {
+                let url = URL(fileURLWithPath: filePath)
+                try? FileManager.default.createDirectory(
+                    at: url.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                try? Data(content.utf8).write(to: url, options: .atomic)
+            }.value
+            artifactSaveStateByID[artifactID] = .saved
         }
     }
 
@@ -1029,6 +1460,7 @@ public final class TaskWorkbenchModel: ObservableObject {
             upsertTaskInList(result.task)
             if let nextStep = result.nextStepStarted?.step, selectedTaskID == todoID {
                 selectedStepID = nextStep.id
+                selectedStepIDByTaskID[todoID] = nextStep.id
             }
             errorMessage = nil
             await pollTaskEvents(todoID: todoID)
@@ -1096,13 +1528,19 @@ public final class TaskWorkbenchModel: ObservableObject {
     public func startTask(
         todoID: String,
         stepID: String? = nil,
-        prompt: String? = nil
+        prompt: String? = nil,
+        model: String? = nil
     ) async -> TaskStartResult? {
         isSubmitting = true
         defer { isSubmitting = false }
 
+        let targetStepID = stepID
+            ?? taskDetailsByID[todoID]?.steps.first(where: { $0.status == .pending || $0.status == .changesRequested })?.id
+            ?? taskDetailsByID[todoID]?.steps.first?.id
+        let effectiveModel = model ?? resolvedModelOption(forStepID: targetStepID)
+
         let client = self.client
-        let params = TaskStartParams(todoID: todoID, stepID: stepID, prompt: prompt)
+        let params = TaskStartParams(todoID: todoID, stepID: stepID, prompt: prompt, model: effectiveModel)
         do {
             let result = try await runRPC { try client.startTask(params) }
             upsertTaskInList(result.task)
@@ -1152,6 +1590,7 @@ public final class TaskWorkbenchModel: ObservableObject {
             upsertTaskInList(detail.task)
             if selectedTaskID == todoID {
                 selectedStepID = result.step.id
+                selectedStepIDByTaskID[todoID] = result.step.id
             }
             errorMessage = nil
             await pollTaskEvents(todoID: todoID)
@@ -1373,15 +1812,25 @@ public final class TaskWorkbenchModel: ObservableObject {
             selectedStepID = nil
             return
         }
+        if let remembered = selectedStepIDByTaskID[todoID],
+           detail.steps.contains(where: { $0.id == remembered }) {
+            selectedStepID = remembered
+            return
+        }
         if let current = selectedStepID, detail.steps.contains(where: { $0.id == current }) {
+            selectedStepIDByTaskID[todoID] = current
             return
         }
         if let active = detail.steps.first(where: {
             $0.status == .running || $0.status == .waitingApproval || $0.status == .waitingGate
         }) {
             selectedStepID = active.id
+            selectedStepIDByTaskID[todoID] = active.id
         } else {
             selectedStepID = detail.steps.last?.id
+            if let lastID = detail.steps.last?.id {
+                selectedStepIDByTaskID[todoID] = lastID
+            }
         }
     }
 
@@ -1390,6 +1839,7 @@ public final class TaskWorkbenchModel: ObservableObject {
             eventBlocks = []
             taskProofs = []
             latestUsage = nil
+            eventStreamRevision += 1
             return
         }
         let allTaskEvents = rawEventsByTaskID[taskID] ?? []
@@ -1399,17 +1849,23 @@ public final class TaskWorkbenchModel: ObservableObject {
         )
         taskProofs = fullReduction.proofs
 
+        let nextBlocks: [TaskEventStreamBlock]
         if let stepID = selectedStep?.id {
             let stepEvents = allTaskEvents.filter { $0.stepID == stepID }
             let stepReduction = TaskEventStreamReducer.reduce(
                 events: stepEvents,
                 resolvedApprovals: resolvedApprovals
             )
-            eventBlocks = stepReduction.blocks
+            nextBlocks = stepReduction.blocks
             latestUsage = stepReduction.latestUsage
         } else {
-            eventBlocks = fullReduction.blocks
+            nextBlocks = fullReduction.blocks
             latestUsage = fullReduction.latestUsage
+        }
+
+        if nextBlocks != eventBlocks {
+            eventBlocks = nextBlocks
+            eventStreamRevision += 1
         }
     }
 

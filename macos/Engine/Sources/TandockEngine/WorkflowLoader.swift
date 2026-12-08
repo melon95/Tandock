@@ -126,6 +126,121 @@ public enum TandockWorkflowLoader {
         return result.workflows.first { $0.id == id }
     }
 
+    @discardableResult
+    public static func saveWorkflow(
+        _ definition: TandockWorkflowDefinition,
+        in globalDirectory: URL
+    ) throws -> TandockWorkflowDefinition {
+        let trimmedID = definition.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isValidWorkflowID(trimmedID) else {
+            throw TandockWorkflowError.invalidID(trimmedID)
+        }
+        let trimmedName = definition.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            throw TandockWorkflowError.emptyName
+        }
+        guard !definition.steps.isEmpty else {
+            throw TandockWorkflowError.emptySteps
+        }
+        var sanitizedSteps: [TandockWorkflowStepDefinition] = []
+        for (index, step) in definition.steps.enumerated() {
+            let stepName = step.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !stepName.isEmpty else {
+                throw TandockWorkflowError.invalidStep("step \(index + 1) name must not be empty")
+            }
+            let plugin = step.plugin.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !plugin.isEmpty else {
+                throw TandockWorkflowError.invalidStep("step \(index + 1) plugin must not be empty")
+            }
+            let model = step.model?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let outputArtifact = step.outputArtifact?.trimmingCharacters(in: .whitespacesAndNewlines)
+            sanitizedSteps.append(
+                TandockWorkflowStepDefinition(
+                    name: stepName,
+                    plugin: plugin,
+                    model: model?.isEmpty == true ? nil : model,
+                    mode: step.mode,
+                    promptTemplate: step.promptTemplate,
+                    outputArtifact: outputArtifact?.isEmpty == true ? nil : outputArtifact,
+                    gateAfter: step.gateAfter,
+                    maxAttempts: step.maxAttempts
+                )
+            )
+        }
+
+        let trimmedDescription = definition.description?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fm = FileManager.default
+        try fm.createDirectory(at: globalDirectory, withIntermediateDirectories: true)
+
+        let fileURL = globalDirectory
+            .appendingPathComponent("\(trimmedID).json", isDirectory: false)
+            .standardizedFileURL
+
+        let persisted = TandockWorkflowDefinition(
+            id: trimmedID,
+            name: trimmedName,
+            description: trimmedDescription?.isEmpty == true ? nil : trimmedDescription,
+            steps: sanitizedSteps,
+            source: .global,
+            filePath: fileURL.path
+        )
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(persisted)
+        try data.write(to: fileURL, options: .atomic)
+        return persisted
+    }
+
+    @discardableResult
+    public static func deleteWorkflow(
+        id: String,
+        in globalDirectory: URL
+    ) throws -> Bool {
+        let trimmedID = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isValidWorkflowID(trimmedID) else {
+            throw TandockWorkflowError.invalidID(trimmedID)
+        }
+
+        let fm = FileManager.default
+        var deletedAny = false
+
+        let directURL = globalDirectory
+            .appendingPathComponent("\(trimmedID).json", isDirectory: false)
+            .standardizedFileURL
+        if fm.fileExists(atPath: directURL.path) {
+            try fm.removeItem(at: directURL)
+            deletedAny = true
+        }
+
+        // Also remove any global JSON file with a different filename whose decoded id matches.
+        if let entries = try? fm.contentsOfDirectory(
+            at: globalDirectory,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) {
+            let decoder = JSONDecoder()
+            for entry in entries where entry.pathExtension.lowercased() == "json" {
+                guard let data = try? Data(contentsOf: entry),
+                      let decoded = try? decoder.decode(TandockWorkflowDefinition.self, from: data),
+                      decoded.id == trimmedID else {
+                    continue
+                }
+                try fm.removeItem(at: entry)
+                deletedAny = true
+            }
+        }
+
+        return deletedAny
+    }
+
+    public static func isValidWorkflowID(_ id: String) -> Bool {
+        guard !id.isEmpty, id.count <= 64 else { return false }
+        guard !id.contains("/"), !id.contains("\\"), !id.contains("..") else { return false }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
+        return id.unicodeScalars.allSatisfy { allowed.contains($0) }
+    }
+
     private static func scanDirectory(
         _ directory: URL,
         source: TandockWorkflowSource

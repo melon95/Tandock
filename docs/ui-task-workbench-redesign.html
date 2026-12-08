@@ -1,0 +1,827 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tandock UI Redesign v2 · 三列看板 + 顶部多任务 Tab</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    @keyframes pulseDot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.86); }
+    }
+    .pulse-dot { animation: pulseDot 1.8s ease-in-out infinite; }
+    .soft-hover { transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.12s ease; }
+    .soft-hover:hover { border-color: color-mix(in srgb, var(--primary) 55%, var(--border)); }
+    .step-pill-active {
+      background: color-mix(in srgb, var(--primary) 14%, var(--card));
+      border-color: var(--primary);
+      color: var(--foreground);
+    }
+    .attention-strip-warning { border-left: 3px solid var(--warning); }
+    .attention-strip-primary { border-left: 3px solid var(--primary); }
+    .attention-strip-success { border-left: 3px solid var(--success); }
+    .diff-add { background: color-mix(in srgb, var(--success) 13%, transparent); color: var(--foreground); }
+    .diff-del { background: color-mix(in srgb, var(--error) 13%, transparent); color: var(--foreground); }
+    .tab-active {
+      background: var(--background);
+      border-color: var(--border);
+      color: var(--foreground);
+    }
+    .tab-inactive {
+      background: transparent;
+      border-color: transparent;
+      color: var(--muted-foreground);
+    }
+    .tab-inactive:hover {
+      background: color-mix(in srgb, var(--card) 70%, transparent);
+      color: var(--foreground);
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-7xl mx-auto p-3 sm:p-5 space-y-4">
+    <!-- Top Description -->
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-[var(--border)]">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="text-sm font-semibold tracking-tight">Tandock · 新版 macOS UI 原型（v2）</span>
+          <span class="text-xs px-2 py-0.5 rounded-full bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)]">三列看板 + 顶部多任务 Tab</span>
+        </div>
+        <p class="text-xs text-[var(--muted-foreground)] mt-0.5">
+          首页为「待开始 / 正在进行 / 已完成」三列看板 · 点击任意卡片在顶部新开 Tab，可同时打开多个任务自由切换
+        </p>
+      </div>
+      <div class="flex items-center gap-1.5 text-xs">
+        <button onclick="activateTab('board')" class="px-2.5 py-1 rounded-md bg-[var(--card)] border border-[var(--border)] hover:border-[var(--primary)]">回到三列看板</button>
+        <button onclick="openDemoMultiTabs()" class="px-2.5 py-1 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">一键演示开 3 个 Tab</button>
+      </div>
+    </div>
+
+    <!-- Simulated macOS Native Window -->
+    <div class="rounded-2xl border border-[var(--border)] bg-[var(--content)] overflow-hidden shadow-sm">
+      <!-- Unified macOS Titlebar with Browser-style Task Tabs -->
+      <div class="min-h-[44px] px-3 py-1.5 border-b border-[var(--border)] bg-[var(--sidebar)] flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0 flex-1">
+          <!-- Traffic Lights -->
+          <div class="flex items-center gap-1.5 shrink-0 pr-1">
+            <span class="w-3 h-3 rounded-full bg-[var(--error)] opacity-80"></span>
+            <span class="w-3 h-3 rounded-full bg-[var(--warning)] opacity-80"></span>
+            <span class="w-3 h-3 rounded-full bg-[var(--success)] opacity-80"></span>
+          </div>
+
+          <!-- Top Tab Strip: Pinned Board Tab + Open Task Tabs -->
+          <div id="top-tab-strip" class="flex items-center gap-1 overflow-x-auto whitespace-nowrap min-w-0 flex-1 py-0.5"></div>
+        </div>
+      </div>
+
+      <!-- Main Window Split -->
+      <div class="grid grid-cols-1 md:grid-cols-12 min-h-[610px]">
+        <!-- LEFT SIDEBAR (Projects & Quick Filter) -->
+        <aside class="md:col-span-3 lg:col-span-2 border-b md:border-b-0 md:border-r border-[var(--border)] bg-[var(--sidebar)] p-3 flex flex-col justify-between gap-5">
+          <div class="space-y-5">
+            <!-- Project Filter -->
+            <div class="space-y-1">
+              <div class="px-2 pb-1 flex items-center justify-between">
+                <span class="text-xs font-medium text-[var(--muted-foreground)]">项目范围</span>
+                <button onclick="showToast('⌘O 添加本地 Git 项目目录')" class="text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)]">+</button>
+              </div>
+              <button onclick="selectProject('all')" data-proj="all" class="proj-nav w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors">
+                <span class="flex items-center gap-2 truncate">
+                  <span class="w-2 h-2 rounded-full bg-[var(--primary)] shrink-0"></span>
+                  <span class="truncate">全部项目</span>
+                </span>
+                <span id="cnt-all" class="text-xs font-mono text-[var(--muted-foreground)]">6</span>
+              </button>
+              <button onclick="selectProject('tandock')" data-proj="tandock" class="proj-nav w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors">
+                <span class="flex items-center gap-2 truncate">
+                  <span class="w-2.5 h-2.5 rounded-sm bg-[var(--primary)] shrink-0"></span>
+                  <span class="truncate font-medium">Tandock</span>
+                </span>
+                <span class="flex items-center gap-1 shrink-0">
+                  <span class="w-1.5 h-1.5 rounded-full bg-[var(--success)] pulse-dot"></span>
+                  <span id="cnt-tandock" class="text-xs font-mono text-[var(--muted-foreground)]">3</span>
+                </span>
+              </button>
+              <button onclick="selectProject('webapp')" data-proj="webapp" class="proj-nav w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors">
+                <span class="flex items-center gap-2 truncate">
+                  <span class="w-2.5 h-2.5 rounded-sm bg-[var(--success)] shrink-0"></span>
+                  <span class="truncate font-medium">WebApp</span>
+                </span>
+                <span id="cnt-webapp" class="text-xs font-mono text-[var(--muted-foreground)]">2</span>
+              </button>
+              <button onclick="selectProject('infra')" data-proj="infra" class="proj-nav w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors">
+                <span class="flex items-center gap-2 truncate">
+                  <span class="w-2.5 h-2.5 rounded-sm bg-[var(--warning)] shrink-0"></span>
+                  <span class="truncate font-medium">Infra-CLI</span>
+                </span>
+                <span id="cnt-infra" class="text-xs font-mono text-[var(--muted-foreground)]">1</span>
+              </button>
+            </div>
+
+            <!-- Open Tabs Quick List -->
+            <div class="space-y-1">
+              <div class="px-2 pb-1 text-xs font-medium text-[var(--muted-foreground)]">已打开标签</div>
+              <div id="sidebar-open-tabs" class="space-y-1 text-xs"></div>
+            </div>
+          </div>
+
+          <!-- Sidebar Footer -->
+          <div class="pt-3 border-t border-[var(--border)]">
+            <button onclick="showToast('插件、工作流与守护进程设置统一收纳在 设置 (⌘,) 中')" class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs text-[var(--muted-foreground)] hover:bg-[var(--card)] hover:text-[var(--foreground)] transition-colors">
+              <span>设置</span>
+              <span class="font-mono opacity-75">⌘,</span>
+            </button>
+          </div>
+        </aside>
+
+        <!-- RIGHT MAIN AREA -->
+        <main class="md:col-span-9 lg:col-span-10 bg-[var(--background)] flex flex-col min-w-0">
+
+          <!-- ==================== TAB 0: 3-COLUMN KANBAN BOARD ==================== -->
+          <div id="view-board" class="p-4 space-y-4 flex-1 flex flex-col min-w-0">
+            <!-- Quick Capture Bar -->
+            <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] p-3 flex flex-col gap-2.5 focus-within:border-[var(--primary)] transition-colors">
+              <div class="flex items-center gap-2">
+                <span class="text-sm text-[var(--primary)] font-semibold">＋</span>
+                <input
+                  id="quick-input"
+                  type="text"
+                  placeholder="快速记一条待办，回车加入「待开始」或直接派发启动…"
+                  class="w-full bg-transparent text-sm outline-none placeholder:text-[var(--muted-foreground)]"
+                  onkeydown="if(event.key==='Enter') createQuickTask(false)"
+                />
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border)] text-xs">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <select id="qc-project" class="px-2 py-1 rounded-md bg-[var(--background)] border border-[var(--border)] text-xs outline-none">
+                    <option value="tandock">项目: Tandock</option>
+                    <option value="webapp">项目: WebApp</option>
+                    <option value="infra">项目: Infra-CLI</option>
+                  </select>
+                  <select id="qc-workflow" class="px-2 py-1 rounded-md bg-[var(--background)] border border-[var(--border)] text-xs outline-none">
+                    <option value="single">单步直出 (Antigravity)</option>
+                    <option value="plan-code-review">三段式: Codex → Claude → Antigravity</option>
+                    <option value="code-review">两段式: Claude → Antigravity</option>
+                  </select>
+                  <label class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[var(--background)] border border-[var(--border)] cursor-pointer select-none text-[var(--muted-foreground)]">
+                    <input id="qc-worktree" type="checkbox" class="accent-[var(--primary)]" />
+                    <span>Worktree 隔离</span>
+                  </label>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <button onclick="createQuickTask(false)" class="px-2.5 py-1 rounded-md bg-[var(--background)] border border-[var(--border)] hover:border-[var(--primary)]">加入待开始</button>
+                  <button onclick="createQuickTask(true)" class="px-3 py-1 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">立即启动并开 Tab ↵</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 3-Column Board: 待开始 | 正在进行 | 已完成 -->
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-3.5 flex-1 items-start">
+              <!-- Column 1: 待开始 -->
+              <div class="rounded-xl bg-[var(--sidebar)] border border-[var(--border)] p-3 space-y-2.5 min-w-0">
+                <div class="flex items-center justify-between px-1 pb-1 border-b border-[var(--border)]">
+                  <div class="flex items-center gap-2 text-xs font-semibold">
+                    <span class="w-2 h-2 rounded-full bg-[var(--muted-foreground)]"></span>
+                    <span>待开始</span>
+                  </div>
+                  <span id="col-cnt-todo" class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)]">0</span>
+                </div>
+                <div id="col-todo" class="space-y-2.5"></div>
+              </div>
+
+              <!-- Column 2: 正在进行（含待处理置顶） -->
+              <div class="rounded-xl bg-[var(--sidebar)] border border-[var(--border)] p-3 space-y-2.5 min-w-0">
+                <div class="flex items-center justify-between px-1 pb-1 border-b border-[var(--border)]">
+                  <div class="flex items-center gap-2 text-xs font-semibold">
+                    <span class="w-2 h-2 rounded-full bg-[var(--primary)] pulse-dot"></span>
+                    <span>正在进行</span>
+                    <span class="text-xs font-normal text-[var(--muted-foreground)]">（需处理置顶）</span>
+                  </div>
+                  <span id="col-cnt-doing" class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--primary)]">0</span>
+                </div>
+                <div id="col-doing" class="space-y-2.5"></div>
+              </div>
+
+              <!-- Column 3: 已完成 -->
+              <div class="rounded-xl bg-[var(--sidebar)] border border-[var(--border)] p-3 space-y-2.5 min-w-0">
+                <div class="flex items-center justify-between px-1 pb-1 border-b border-[var(--border)]">
+                  <div class="flex items-center gap-2 text-xs font-semibold">
+                    <span class="w-2 h-2 rounded-full bg-[var(--success)]"></span>
+                    <span>已完成</span>
+                  </div>
+                  <span id="col-cnt-done" class="text-xs font-mono px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)]">0</span>
+                </div>
+                <div id="col-done" class="space-y-2.5"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ==================== TASK TAB VIEW (Open Multiple Simultaneously) ==================== -->
+          <div id="view-task" class="hidden flex-col flex-1 min-w-0">
+            <!-- Task Header + Workflow Step Rail -->
+            <div class="px-4 py-3 border-b border-[var(--border)] bg-[var(--card)] space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span id="d-proj" class="text-xs px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)] shrink-0"></span>
+                  <h2 id="d-title" class="text-sm font-semibold truncate"></h2>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <span id="d-branch" class="text-xs font-mono px-2 py-1 rounded-md bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)]"></span>
+                  <button onclick="toggleInspector()" id="btn-inspector" class="px-2.5 py-1 rounded-md bg-[var(--background)] border border-[var(--border)] text-xs hover:border-[var(--primary)]">隐藏检查器</button>
+                  <button onclick="completeCurrentTask()" class="px-2.5 py-1 rounded-md bg-[var(--success)] text-[var(--primary-foreground)] text-xs font-medium">✓ 移至已完成</button>
+                </div>
+              </div>
+
+              <!-- Horizontal Workflow Step Rail -->
+              <div class="flex flex-wrap items-center gap-1.5">
+                <div id="d-step-rail" class="flex flex-wrap items-center gap-1.5"></div>
+                <button onclick="appendQuickReviewStep()" class="px-2.5 py-1 rounded-full border border-dashed border-[var(--border)] text-xs text-[var(--muted-foreground)] hover:border-[var(--primary)] hover:text-[var(--foreground)] transition-colors">
+                  + 追加步骤
+                </button>
+              </div>
+            </div>
+
+            <!-- Body: Unified Stream + Right Inspector -->
+            <div class="grid grid-cols-1 lg:grid-cols-12 flex-1 min-h-[470px]">
+              <div id="d-stream-col" class="lg:col-span-7 flex flex-col justify-between p-4 gap-3 min-w-0">
+                <div id="d-stream-list" class="space-y-3"></div>
+
+                <!-- Floating Steering Composer -->
+                <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] p-2.5 space-y-2">
+                  <div class="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[var(--border)] text-xs">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span id="d-active-cli" class="font-medium"></span>
+                      <span class="px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)]">Model: gemini-4-neon-medium</span>
+                      <span class="px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)]">Effort: high</span>
+                    </div>
+                    <button onclick="togglePtyMode()" id="d-pty-btn" class="px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:border-[var(--primary)]">
+                      切到 PTY 兜底
+                    </button>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <input
+                      id="steer-input"
+                      type="text"
+                      placeholder="输入纠偏指令，或补充要求发送给当前步骤…"
+                      class="w-full bg-transparent text-xs outline-none placeholder:text-[var(--muted-foreground)] py-1"
+                      onkeydown="if(event.key==='Enter') sendSteerMessage()"
+                    />
+                    <button onclick="sendSteerMessage()" class="px-3 py-1 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-medium shrink-0">发送</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Right Inspector Drawer -->
+              <aside id="d-inspector-col" class="lg:col-span-5 border-t lg:border-t-0 lg:border-l border-[var(--border)] bg-[var(--sidebar)] p-3.5 flex flex-col gap-3 min-w-0">
+                <div class="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[var(--background)] border border-[var(--border)]">
+                  <button onclick="selectInspectorTab('artifacts')" data-itab="artifacts" class="itab-btn py-1 rounded-md text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]">产物</button>
+                  <button onclick="selectInspectorTab('diff')" data-itab="diff" class="itab-btn py-1 rounded-md text-xs text-[var(--muted-foreground)]">Diff 变更</button>
+                  <button onclick="selectInspectorTab('proof')" data-itab="proof" class="itab-btn py-1 rounded-md text-xs text-[var(--muted-foreground)]">Proof 铁证</button>
+                </div>
+                <div id="d-inspector-body" class="flex-1 space-y-2.5 text-xs"></div>
+              </aside>
+            </div>
+          </div>
+        </main>
+      </div>
+    </div>
+  </div>
+
+  <!-- Plugins Modal -->
+  <div id="plugins-modal" class="hidden fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+    <div class="w-full max-w-lg rounded-2xl bg-[var(--card)] border border-[var(--border)] overflow-hidden shadow-lg">
+      <div class="px-4 py-3 border-b border-[var(--border)] flex items-center justify-between">
+        <div>
+          <h3 class="text-sm font-semibold">CLI 插件运行时（Bun 常驻宿主）</h3>
+          <p class="text-xs text-[var(--muted-foreground)]">新增 CLI 只需放入插件目录热重载，主程序零发版</p>
+        </div>
+        <button onclick="togglePluginsModal(false)" class="px-2 py-1 rounded-md bg-[var(--background)] border border-[var(--border)] text-xs">关闭</button>
+      </div>
+      <div class="p-4 space-y-2.5 text-xs">
+        <div class="p-3 rounded-xl bg-[var(--background)] border border-[var(--border)] flex items-center justify-between">
+          <div>
+            <div class="font-semibold">Antigravity CLI <span class="ml-1 px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] font-mono text-[var(--muted-foreground)]">ACP</span></div>
+            <div class="text-[var(--muted-foreground)] font-mono mt-0.5">/Users/melon/.local/bin/agy · v1.5.25</div>
+          </div>
+          <span class="px-2 py-0.5 rounded-full border border-[var(--success)] text-[var(--success)]">就绪</span>
+        </div>
+        <div class="p-3 rounded-xl bg-[var(--background)] border border-[var(--border)] flex items-center justify-between">
+          <div>
+            <div class="font-semibold">Claude Code <span class="ml-1 px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] font-mono text-[var(--muted-foreground)]">Bun Adapter</span></div>
+            <div class="text-[var(--muted-foreground)] font-mono mt-0.5">/Users/melon/.local/bin/claude · v2.1.329</div>
+          </div>
+          <span class="px-2 py-0.5 rounded-full border border-[var(--success)] text-[var(--success)]">就绪</span>
+        </div>
+        <div class="p-3 rounded-xl bg-[var(--background)] border border-[var(--border)] flex items-center justify-between">
+          <div>
+            <div class="font-semibold">Codex CLI <span class="ml-1 px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] font-mono text-[var(--muted-foreground)]">Bun Adapter</span></div>
+            <div class="text-[var(--muted-foreground)] font-mono mt-0.5">/Users/melon/.local/bin/codex · v0.172.0</div>
+          </div>
+          <span class="px-2 py-0.5 rounded-full border border-[var(--success)] text-[var(--success)]">就绪</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-lg bg-[var(--card)] border border-[var(--primary)] text-xs shadow-md"></div>
+
+  <script>
+    const projectsMap = { tandock: 'Tandock', webapp: 'WebApp', infra: 'Infra-CLI' };
+    let state = {
+      projectFilter: 'all',
+      activeTab: 'board', // 'board' or task.id
+      openTabs: ['t1'],   // opened task IDs in top tab bar
+      stepIdxByTask: { t1: 0, t2: 1, t3: 1 },
+      inspectorOpen: true,
+      inspectorTab: 'artifacts',
+      ptyMode: false,
+      tasks: [
+        {
+          id: 't4',
+          project: 'infra',
+          title: '为 tandock CLI 增加 --json 状态输出',
+          column: 'todo',
+          attention: 'none',
+          statusText: '待开始 · 单步直出',
+          branch: '主工作区',
+          planText: '点击启动后将由 Antigravity CLI 执行。',
+          diffs: [],
+          proofs: [],
+          steps: [{ name: '执行任务', plugin: 'Antigravity CLI', mode: '可写', status: 'pending', events: [{ type: 'text', text: '任务尚未启动。' }] }]
+        },
+        {
+          id: 't6',
+          project: 'webapp',
+          title: '为登录页补充 Passkey 降级提示文案',
+          column: 'todo',
+          attention: 'none',
+          statusText: '待开始 · 两段式',
+          branch: '主工作区',
+          planText: 'Claude 实现 → Antigravity 审查。',
+          diffs: [],
+          proofs: [],
+          steps: [
+            { name: '代码实现', plugin: 'Claude Code', mode: '可写', status: 'pending', events: [{ type: 'text', text: '等待启动。' }] },
+            { name: '检验审查', plugin: 'Antigravity CLI', mode: '只读', status: 'pending', events: [{ type: 'text', text: '等待前序步骤。' }] }
+          ]
+        },
+        {
+          id: 't1',
+          project: 'tandock',
+          title: '重做三列看板与顶部多任务 Tab 栏',
+          column: 'doing',
+          attention: 'gate',
+          statusText: '等待批准 plan.md',
+          branch: 'tandock/board-tabs',
+          planText: '## 实现方案\n1. 顶部固定「待办看板」Tab，点击任意任务新开任务 Tab\n2. 首页三列看板：待开始 / 正在进行（需处理置顶）/ 已完成\n3. 验收标准：swift test --filter TandockAppTests 全绿',
+          diffs: [
+            { file: 'TaskWorkbenchView.swift', risk: '常规', stat: '+162 -48', lines: ['+ struct TaskTabStrip: View {', '+ struct ThreeColumnBoardView: View {'] }
+          ],
+          proofs: [{ cmd: 'swift test --filter TandockAppTests', code: 0, time: '5.3s', summary: '105 tests passed, 0 failures' }],
+          steps: [
+            {
+              name: '方案规划', plugin: 'Codex CLI', mode: '只读', status: 'gate',
+              events: [
+                { type: 'thinking', text: '已分析现有 Tandock 顶部标签栏组件，可直接复用浏览器式 Tab 心智。' },
+                { type: 'tool', name: 'write_artifact', summary: '产出 plan.md（含 3 项验收标准）' },
+                { type: 'gate', text: '规划已完成。确认无误后点击批准，立即启动 Claude Code 实现。' }
+              ]
+            },
+            { name: '代码实现', plugin: 'Claude Code', mode: '可写', status: 'pending', events: [{ type: 'text', text: '等待规划卡点批准后自动开始。' }] },
+            { name: '检验审查', plugin: 'Antigravity CLI', mode: '只读', status: 'pending', events: [{ type: 'text', text: '实现完成后自动审查 Diff 并跑测试。' }] }
+          ]
+        },
+        {
+          id: 't2',
+          project: 'webapp',
+          title: '重构 Webhook 签名防重放校验与单测',
+          column: 'doing',
+          attention: 'review_ready',
+          statusText: '检验通过 · 待验收',
+          branch: 'tandock/webhook-verify',
+          planText: '使用 timingSafeEqual 校验 HMAC-SHA256 并拒绝 5 分钟前重放请求。',
+          diffs: [
+            { file: 'src/webhook/verify.ts', risk: '高风险 · 安全', stat: '+46 -19', lines: ['+ if (Math.abs(now - ts) > 300) return false;', '+ return crypto.timingSafeEqual(sigBuf, expectedBuf);'] }
+          ],
+          proofs: [
+            { cmd: 'bun test tests/webhook.spec.ts', code: 0, time: '0.4s', summary: '18 passed, 0 failed' }
+          ],
+          steps: [
+            { name: '代码实现', plugin: 'Claude Code', mode: '可写', status: 'passed', events: [{ type: 'text', text: '已完成签名防重放与 18 条单测。' }] },
+            { name: '检验审查', plugin: 'Antigravity CLI', mode: '只读', status: 'passed', events: [{ type: 'proof', cmd: 'bun test tests/webhook.spec.ts', summary: '18 passed, 0 failed (exit 0)' }, { type: 'text', text: '结论：PASS，可验收移至「已完成」。' }] }
+          ]
+        },
+        {
+          id: 't3',
+          project: 'tandock',
+          title: '修复 Git Worktree 并发清理竞态',
+          column: 'doing',
+          attention: 'none',
+          statusText: 'Claude Code · 运行 swift test…',
+          branch: 'tandock/fix-worktree',
+          planText: '按仓库路径串行化 worktree prune 操作。',
+          diffs: [{ file: 'WorktreeManager.swift', risk: '常规', stat: '+32 -11', lines: ['+ private actor RepoWorktreeLock {'] }],
+          proofs: [],
+          steps: [
+            { name: '方案规划', plugin: 'Codex CLI', mode: '只读', status: 'passed', events: [{ type: 'text', text: '已定位并发竞争点。' }] },
+            { name: '代码实现', plugin: 'Claude Code', mode: '可写', status: 'running', events: [{ type: 'tool', name: 'edit_file', summary: 'WorktreeManager.swift (+32 -11)' }, { type: 'text', text: '正在运行 swift test --filter WorktreeTests…' }] },
+            { name: '检验审查', plugin: 'Antigravity CLI', mode: '只读', status: 'pending', events: [{ type: 'text', text: '等待前序步骤完成。' }] }
+          ]
+        },
+        {
+          id: 't5',
+          project: 'tandock',
+          title: '接入 Antigravity CLI 原生 ACP 插件',
+          column: 'done',
+          attention: 'none',
+          statusText: 'commit b21f5b8b',
+          branch: 'main',
+          planText: '通过 agy acp --stdio 零代码接入。',
+          diffs: [],
+          proofs: [{ cmd: 'bun test && swift test', code: 0, time: '8.2s', summary: '8 Bun + 112 Swift tests passed' }],
+          steps: [{ name: '执行任务', plugin: 'Antigravity CLI', mode: '可写', status: 'passed', events: [{ type: 'text', text: '已接入并通过全量测试。' }] }]
+        }
+      ]
+    };
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.remove('hidden');
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => t.classList.add('hidden'), 2400);
+    }
+
+    function togglePluginsModal(show) {
+      document.getElementById('plugins-modal').classList.toggle('hidden', !show);
+    }
+
+    function selectProject(p) {
+      state.projectFilter = p;
+      state.activeTab = 'board';
+      renderAll();
+    }
+
+    function openTaskInTab(taskId) {
+      if (!state.openTabs.includes(taskId)) {
+        state.openTabs.push(taskId);
+      }
+      if (state.stepIdxByTask[taskId] === undefined) {
+        const t = state.tasks.find(x => x.id === taskId);
+        const idx = t.steps.findIndex(s => s.status === 'gate' || s.status === 'running');
+        state.stepIdxByTask[taskId] = idx >= 0 ? idx : t.steps.length - 1;
+      }
+      state.activeTab = taskId;
+      state.ptyMode = false;
+      renderAll();
+    }
+
+    function activateTab(tabId) {
+      state.activeTab = tabId;
+      state.ptyMode = false;
+      renderAll();
+    }
+
+    function closeTab(taskId, e) {
+      if (e) e.stopPropagation();
+      state.openTabs = state.openTabs.filter(id => id !== taskId);
+      if (state.activeTab === taskId) {
+        state.activeTab = state.openTabs.length ? state.openTabs[state.openTabs.length - 1] : 'board';
+      }
+      renderAll();
+    }
+
+    function openDemoMultiTabs() {
+      ['t1', 't2', 't3'].forEach(id => {
+        if (!state.openTabs.includes(id)) state.openTabs.push(id);
+      });
+      state.activeTab = 't1';
+      showToast('已在顶部同时打开 3 个任务 Tab，点击顶部标签即可自由切换对照');
+      renderAll();
+    }
+
+    function startTodoTask(taskId, e) {
+      if (e) e.stopPropagation();
+      const t = state.tasks.find(x => x.id === taskId);
+      if (!t) return;
+      t.column = 'doing';
+      t.statusText = `${t.steps[0].plugin} · 刚刚启动`;
+      t.steps[0].status = 'running';
+      t.steps[0].events = [{ type: 'text', text: `已启动 ${t.steps[0].plugin} 处理《${t.title}》…` }];
+      showToast(`已启动《${t.title}》并移至「正在进行」`);
+      openTaskInTab(taskId);
+    }
+
+    function createQuickTask(startImmediately) {
+      const input = document.getElementById('quick-input');
+      const title = input.value.trim();
+      if (!title) { showToast('先输入待办标题'); return; }
+      const proj = document.getElementById('qc-project').value;
+      const wf = document.getElementById('qc-workflow').value;
+      const useWt = document.getElementById('qc-worktree').checked;
+      const steps = wf === 'plan-code-review'
+        ? [
+            { name: '方案规划', plugin: 'Codex CLI', mode: '只读', status: startImmediately ? 'running' : 'pending', events: [{ type: 'text', text: startImmediately ? '正在规划 plan.md…' : '等待启动。' }] },
+            { name: '代码实现', plugin: 'Claude Code', mode: '可写', status: 'pending', events: [{ type: 'text', text: '等待规划完成。' }] },
+            { name: '检验审查', plugin: 'Antigravity CLI', mode: '只读', status: 'pending', events: [{ type: 'text', text: '等待实现完成。' }] }
+          ]
+        : wf === 'code-review'
+        ? [
+            { name: '代码实现', plugin: 'Claude Code', mode: '可写', status: startImmediately ? 'running' : 'pending', events: [{ type: 'text', text: startImmediately ? 'Claude Code 正在编码…' : '等待启动。' }] },
+            { name: '检验审查', plugin: 'Antigravity CLI', mode: '只读', status: 'pending', events: [{ type: 'text', text: '等待实现完成。' }] }
+          ]
+        : [
+            { name: '执行任务', plugin: 'Antigravity CLI', mode: '可写', status: startImmediately ? 'running' : 'pending', events: [{ type: 'text', text: startImmediately ? 'Antigravity CLI 正在执行…' : '等待启动。' }] }
+          ];
+      const id = 't-' + Date.now();
+      state.tasks.unshift({
+        id,
+        project: proj,
+        title,
+        column: startImmediately ? 'doing' : 'todo',
+        attention: 'none',
+        statusText: startImmediately ? `${steps[0].plugin} · 刚刚启动` : `待开始 · ${steps.length} 步`,
+        branch: useWt ? `tandock/task-${String(Date.now()).slice(-4)}` : '主工作区',
+        planText: `任务《${title}》产物将自动同步到此处。`,
+        diffs: [],
+        proofs: [],
+        steps
+      });
+      input.value = '';
+      if (startImmediately) {
+        openTaskInTab(id);
+        showToast(`已启动并在顶部新开 Tab：《${title}》`);
+      } else {
+        showToast(`已加入「待开始」列：《${title}》`);
+        renderAll();
+      }
+    }
+
+    function approveGate(taskId, e) {
+      if (e) e.stopPropagation();
+      const task = state.tasks.find(t => t.id === taskId);
+      if (!task) return;
+      task.attention = 'none';
+      task.statusText = 'Claude Code · 正在实现…';
+      task.steps[0].status = 'passed';
+      task.steps[0].events = task.steps[0].events.filter(ev => ev.type !== 'gate');
+      task.steps[0].events.push({ type: 'text', text: '✓ 已批准 plan.md，自动推进到下一步。' });
+      if (task.steps[1]) {
+        task.steps[1].status = 'running';
+        task.steps[1].events = [{ type: 'tool', name: 'read_artifact', summary: '已读取批准后的 plan.md' }, { type: 'text', text: '正在修改 SwiftUI 视图实现三列看板与顶部 Tab…' }];
+        state.stepIdxByTask[taskId] = 1;
+      }
+      showToast('已批准 plan.md，Claude Code 已启动实现');
+      renderAll();
+    }
+
+    function appendQuickReviewStep() {
+      const task = state.tasks.find(t => t.id === state.activeTab);
+      if (!task) return;
+      task.steps.push({ name: '追加审查', plugin: 'Antigravity CLI', mode: '只读', status: 'pending', events: [{ type: 'text', text: '已动态追加 Antigravity CLI 审查步骤。' }] });
+      state.stepIdxByTask[task.id] = task.steps.length - 1;
+      showToast('已追加步骤：Antigravity CLI 只读审查');
+      renderAll();
+    }
+
+    function sendSteerMessage() {
+      const input = document.getElementById('steer-input');
+      const text = input.value.trim();
+      if (!text) return;
+      const task = state.tasks.find(t => t.id === state.activeTab);
+      const step = task.steps[state.stepIdxByTask[task.id] || 0];
+      step.events.push({ type: 'user', text });
+      step.events.push({ type: 'text', text: `已收到纠偏指令，${step.plugin} 正在按新要求调整…` });
+      input.value = '';
+      renderTaskTab();
+    }
+
+    function completeCurrentTask() {
+      const task = state.tasks.find(t => t.id === state.activeTab);
+      if (!task) return;
+      task.column = 'done';
+      task.attention = 'none';
+      task.statusText = '已完成 · 已验收';
+      task.steps.forEach(s => s.status = 'passed');
+      showToast(`已将《${task.title}》移至「已完成」`);
+      closeTab(task.id);
+    }
+
+    function toggleInspector() { state.inspectorOpen = !state.inspectorOpen; renderTaskTab(); }
+    function selectInspectorTab(tab) { state.inspectorTab = tab; renderTaskTab(); }
+    function togglePtyMode() { state.ptyMode = !state.ptyMode; renderTaskTab(); }
+
+    function tabDot(task) {
+      if (task.attention === 'gate') return '<span class="w-2 h-2 rounded-full bg-[var(--warning)] shrink-0"></span>';
+      if (task.attention === 'review_ready') return '<span class="w-2 h-2 rounded-full bg-[var(--success)] shrink-0"></span>';
+      if (task.column === 'doing') return '<span class="w-2 h-2 rounded-full bg-[var(--primary)] pulse-dot shrink-0"></span>';
+      if (task.column === 'done') return '<span class="w-2 h-2 rounded-full bg-[var(--success)] opacity-60 shrink-0"></span>';
+      return '<span class="w-2 h-2 rounded-full bg-[var(--muted-foreground)] opacity-60 shrink-0"></span>';
+    }
+
+    function renderTopTabs() {
+      const strip = document.getElementById('top-tab-strip');
+      const boardActive = state.activeTab === 'board';
+      const boardTab = `
+        <button onclick="activateTab('board')" class="px-3 py-1 rounded-lg border text-xs font-medium flex items-center gap-1.5 shrink-0 transition-colors ${boardActive ? 'tab-active shadow-xs' : 'tab-inactive'}">
+          <span>▦</span>
+          <span>待办看板</span>
+        </button>
+      `;
+      const taskTabs = state.openTabs.map(id => {
+        const t = state.tasks.find(x => x.id === id);
+        if (!t) return '';
+        const active = state.activeTab === id;
+        return `
+          <div onclick="activateTab('${id}')" class="cursor-pointer pl-2.5 pr-1.5 py-1 rounded-lg border text-xs flex items-center gap-1.5 max-w-[200px] shrink-0 transition-colors ${active ? 'tab-active font-medium shadow-xs' : 'tab-inactive'}">
+            ${tabDot(t)}
+            <span class="truncate">${t.title}</span>
+            <button onclick="closeTab('${id}', event)" class="ml-0.5 w-4 h-4 rounded hover:bg-[var(--card)] flex items-center justify-center text-[var(--muted-foreground)] hover:text-[var(--foreground)]">×</button>
+          </div>
+        `;
+      }).join('');
+      strip.innerHTML = boardTab + taskTabs;
+    }
+
+    function renderSidebar() {
+      document.getElementById('cnt-all').textContent = state.tasks.length;
+      document.getElementById('cnt-tandock').textContent = state.tasks.filter(t => t.project === 'tandock').length;
+      document.getElementById('cnt-webapp').textContent = state.tasks.filter(t => t.project === 'webapp').length;
+      document.getElementById('cnt-infra').textContent = state.tasks.filter(t => t.project === 'infra').length;
+
+      document.querySelectorAll('.proj-nav').forEach(btn => {
+        const active = state.activeTab === 'board' && btn.dataset.proj === state.projectFilter;
+        btn.className = active
+          ? 'proj-nav w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)]'
+          : 'proj-nav w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs text-[var(--muted-foreground)] hover:bg-[var(--card)] border border-transparent';
+      });
+
+      const openList = document.getElementById('sidebar-open-tabs');
+      if (!state.openTabs.length) {
+        openList.innerHTML = `<div class="px-2 text-[var(--muted-foreground)] opacity-75">点击看板卡片打开标签</div>`;
+      } else {
+        openList.innerHTML = state.openTabs.map(id => {
+          const t = state.tasks.find(x => x.id === id);
+          if (!t) return '';
+          const active = state.activeTab === id;
+          return `
+            <button onclick="activateTab('${id}')" class="w-full flex items-center gap-2 px-2 py-1 rounded-md text-left truncate ${active ? 'bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] font-medium' : 'text-[var(--muted-foreground)] hover:bg-[var(--card)]'}">
+              ${tabDot(t)}
+              <span class="truncate">${t.title}</span>
+            </button>
+          `;
+        }).join('');
+      }
+    }
+
+    function renderCard(t) {
+      const strip = t.attention === 'gate' ? 'attention-strip-warning'
+        : t.attention === 'review_ready' ? 'attention-strip-success'
+        : t.column === 'doing' ? 'attention-strip-primary' : '';
+      const isOpened = state.openTabs.includes(t.id);
+      const stepPills = t.steps.map(s => {
+        const ic = s.status === 'passed' ? '✓' : s.status === 'running' ? '●' : s.status === 'gate' ? '⏸' : '○';
+        const c = s.status === 'passed' ? 'text-[var(--success)]' : s.status === 'running' ? 'text-[var(--primary)]' : s.status === 'gate' ? 'text-[var(--warning)]' : 'text-[var(--muted-foreground)]';
+        return `<span class="${c}">${ic} ${s.name}</span>`;
+      }).join('<span class="text-[var(--muted-foreground)] mx-0.5">→</span>');
+
+      let footerAction = '';
+      if (t.column === 'todo') {
+        footerAction = `<button onclick="startTodoTask('${t.id}', event)" class="px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] hover:border-[var(--primary)] text-[var(--foreground)] font-medium">▶ 启动</button>`;
+      } else if (t.attention === 'gate') {
+        footerAction = `<button onclick="approveGate('${t.id}', event)" class="px-2 py-0.5 rounded bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">批准 plan.md</button>`;
+      } else if (t.attention === 'review_ready') {
+        footerAction = `<span class="text-[var(--success)] font-medium">✓ 待验收</span>`;
+      } else if (isOpened) {
+        footerAction = `<span class="text-[var(--primary)]">已开 Tab</span>`;
+      }
+
+      return `
+        <div onclick="openTaskInTab('${t.id}')" class="soft-hover cursor-pointer rounded-xl bg-[var(--card)] border border-[var(--border)] ${strip} p-3 space-y-2">
+          <div class="flex items-center justify-between gap-2 text-xs">
+            <span class="px-1.5 py-0.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)]">${projectsMap[t.project]}</span>
+            <span class="text-[var(--muted-foreground)] truncate">${t.statusText}</span>
+          </div>
+          <div class="text-xs font-semibold leading-snug">${t.title}</div>
+          <div class="flex flex-wrap items-center gap-0.5 text-xs pt-0.5">${stepPills}</div>
+          ${footerAction ? `<div class="pt-1.5 border-t border-[var(--border)] flex items-center justify-between text-xs"><span class="font-mono text-[var(--muted-foreground)] truncate">${t.branch}</span>${footerAction}</div>` : ''}
+        </div>
+      `;
+    }
+
+    function renderBoard() {
+      const visible = state.tasks.filter(t => state.projectFilter === 'all' || t.project === state.projectFilter);
+      const todo = visible.filter(t => t.column === 'todo');
+      // Sort doing so attention items stay at top
+      const doing = visible.filter(t => t.column === 'doing').sort((a, b) => (b.attention !== 'none' ? 1 : 0) - (a.attention !== 'none' ? 1 : 0));
+      const done = visible.filter(t => t.column === 'done');
+
+      document.getElementById('col-cnt-todo').textContent = todo.length;
+      document.getElementById('col-cnt-doing').textContent = doing.length;
+      document.getElementById('col-cnt-done').textContent = done.length;
+
+      document.getElementById('col-todo').innerHTML = todo.map(renderCard).join('') || `<div class="p-4 text-center text-xs text-[var(--muted-foreground)]">暂无待开始任务</div>`;
+      document.getElementById('col-doing').innerHTML = doing.map(renderCard).join('') || `<div class="p-4 text-center text-xs text-[var(--muted-foreground)]">暂无进行中任务</div>`;
+      document.getElementById('col-done').innerHTML = done.map(renderCard).join('') || `<div class="p-4 text-center text-xs text-[var(--muted-foreground)]">暂无已完成任务</div>`;
+    }
+
+    function renderTaskTab() {
+      const task = state.tasks.find(t => t.id === state.activeTab);
+      if (!task) return;
+      const stepIdx = state.stepIdxByTask[task.id] ?? 0;
+      const step = task.steps[stepIdx] || task.steps[0];
+
+      document.getElementById('d-proj').textContent = projectsMap[task.project];
+      document.getElementById('d-title').textContent = task.title;
+      document.getElementById('d-branch').textContent = task.branch;
+      document.getElementById('d-active-cli').textContent = `${step.plugin} · ${step.mode}`;
+      document.getElementById('d-pty-btn').textContent = state.ptyMode ? '切回结构化流' : '切到 PTY 兜底';
+
+      document.getElementById('d-step-rail').innerHTML = task.steps.map((s, i) => {
+        const icon = s.status === 'passed' ? '✓' : s.status === 'running' ? '●' : s.status === 'gate' ? '⏸' : '○';
+        const active = i === stepIdx;
+        return `
+          <button onclick="state.stepIdxByTask['${task.id}']=${i}; state.ptyMode=false; renderTaskTab();" class="px-2.5 py-1 rounded-full border text-xs transition-colors ${active ? 'step-pill-active font-medium' : 'bg-[var(--background)] border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]'}">
+            ${icon} ${i + 1}. ${s.name} <span class="opacity-75">(${s.plugin})</span>
+          </button>
+        `;
+      }).join('<span class="text-xs text-[var(--muted-foreground)]">→</span>');
+
+      const streamEl = document.getElementById('d-stream-list');
+      if (state.ptyMode) {
+        streamEl.innerHTML = `
+          <div class="rounded-xl bg-[var(--card)] border border-[var(--border)] p-4 font-mono text-xs space-y-1.5">
+            <div class="text-[var(--muted-foreground)]"># SwiftTerm 原生 PTY 兜底通道 · ${step.plugin}</div>
+            <div>$ cd ~/worktrees/${task.branch}</div>
+            <div class="text-[var(--success)]">❯ Connected to interactive session.</div>
+          </div>
+        `;
+      } else {
+        streamEl.innerHTML = step.events.map(ev => {
+          if (ev.type === 'thinking') return `<div class="pl-3 border-l-2 border-[var(--border)] text-xs text-[var(--muted-foreground)] py-0.5"><span class="font-medium">思考过程：</span>${ev.text}</div>`;
+          if (ev.type === 'tool') return `<div class="rounded-lg bg-[var(--card)] border border-[var(--border)] px-3 py-2 text-xs flex items-center justify-between"><span><span class="font-mono text-[var(--primary)]">${ev.name}</span> · ${ev.summary}</span><span class="text-[var(--success)]">✓</span></div>`;
+          if (ev.type === 'gate') return `
+            <div class="rounded-xl bg-[var(--card)] border border-[var(--warning)] p-3.5 text-xs space-y-2.5">
+              <div class="font-semibold text-[var(--warning)]">⏸ 人工卡点：确认 plan.md</div>
+              <p class="text-[var(--muted-foreground)]">${ev.text}</p>
+              <button onclick="approveGate('${task.id}')" class="px-3 py-1.5 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">批准并启动 Claude 实现</button>
+            </div>`;
+          if (ev.type === 'proof') return `<div class="rounded-xl bg-[var(--card)] border border-[var(--success)] p-3 text-xs space-y-1"><div class="flex justify-between font-medium"><span class="text-[var(--success)]">✓ Proof 铁证</span><span class="font-mono text-[var(--muted-foreground)]">${ev.cmd}</span></div><div class="font-mono text-[var(--muted-foreground)]">${ev.summary}</div></div>`;
+          if (ev.type === 'user') return `<div class="ml-auto max-w-[85%] rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] px-3.5 py-2 text-xs">${ev.text}</div>`;
+          return `<div class="rounded-xl bg-[var(--card)] border border-[var(--border)] px-3.5 py-2.5 text-xs leading-relaxed">${ev.text}</div>`;
+        }).join('');
+      }
+
+      const inspCol = document.getElementById('d-inspector-col');
+      const streamCol = document.getElementById('d-stream-col');
+      inspCol.classList.toggle('hidden', !state.inspectorOpen);
+      inspCol.classList.toggle('flex', state.inspectorOpen);
+      streamCol.className = state.inspectorOpen
+        ? 'lg:col-span-7 flex flex-col justify-between p-4 gap-3 min-w-0'
+        : 'lg:col-span-12 flex flex-col justify-between p-4 gap-3 min-w-0';
+      document.getElementById('btn-inspector').textContent = state.inspectorOpen ? '隐藏检查器' : '展开检查器';
+
+      document.querySelectorAll('.itab-btn').forEach(btn => {
+        const active = btn.dataset.itab === state.inspectorTab;
+        btn.className = active
+          ? 'itab-btn py-1 rounded-md text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)]'
+          : 'itab-btn py-1 rounded-md text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)]';
+      });
+
+      const body = document.getElementById('d-inspector-body');
+      if (state.inspectorTab === 'artifacts') {
+        body.innerHTML = `<div class="flex justify-between"><span class="font-mono font-medium">plan.md</span><span class="text-[var(--muted-foreground)]">可编辑</span></div><textarea oninput="state.tasks.find(t=>t.id===state.activeTab).planText=this.value" rows="10" class="w-full p-2.5 rounded-lg bg-[var(--background)] border border-[var(--border)] font-mono text-xs outline-none focus:border-[var(--primary)]">${task.planText}</textarea>`;
+      } else if (state.inspectorTab === 'diff') {
+        body.innerHTML = task.diffs.length ? task.diffs.map(d => `
+          <div class="rounded-lg bg-[var(--background)] border border-[var(--border)] overflow-hidden">
+            <div class="px-2.5 py-1.5 border-b border-[var(--border)] flex justify-between gap-2"><span class="font-mono font-medium truncate">${d.file}</span><span class="font-mono text-[var(--muted-foreground)] shrink-0">${d.stat}</span></div>
+            <div class="p-2 font-mono text-xs space-y-0.5">${d.lines.map(l => `<div class="px-1.5 py-0.5 rounded ${l.startsWith('+') ? 'diff-add' : 'diff-del'}">${l}</div>`).join('')}</div>
+          </div>`).join('') : `<div class="p-6 text-center text-[var(--muted-foreground)] rounded-lg border border-dashed border-[var(--border)]">当前暂无代码变更</div>`;
+      } else {
+        body.innerHTML = task.proofs.length ? task.proofs.map(p => `
+          <div class="rounded-lg bg-[var(--background)] border border-[var(--border)] p-3 space-y-1">
+            <div class="flex justify-between"><span class="text-[var(--success)] font-medium">✓ exit ${p.code}</span><span class="font-mono text-[var(--muted-foreground)]">${p.time}</span></div>
+            <div class="font-mono font-medium">${p.cmd}</div>
+            <div class="font-mono text-[var(--muted-foreground)]">${p.summary}</div>
+          </div>`).join('') : `<div class="p-6 text-center text-[var(--muted-foreground)] rounded-lg border border-dashed border-[var(--border)]">等待执行测试收集 Proof 铁证</div>`;
+      }
+    }
+
+    function renderAll() {
+      renderTopTabs();
+      renderSidebar();
+      const isBoard = state.activeTab === 'board';
+      document.getElementById('view-board').classList.toggle('hidden', !isBoard);
+      document.getElementById('view-board').classList.toggle('flex', isBoard);
+      document.getElementById('view-task').classList.toggle('hidden', isBoard);
+      document.getElementById('view-task').classList.toggle('flex', !isBoard);
+      if (isBoard) renderBoard();
+      else renderTaskTab();
+    }
+
+    renderAll();
+  </script>
+</body>
+</html>

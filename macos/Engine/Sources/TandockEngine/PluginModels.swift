@@ -190,21 +190,24 @@ public struct TaskStartParams: Codable, Equatable, Sendable {
     public let stepID: String?
     public let cwd: String?
     public let prompt: String?
+    public let model: String?
 
     public init(
         todoID: String,
         stepID: String? = nil,
         cwd: String? = nil,
-        prompt: String? = nil
+        prompt: String? = nil,
+        model: String? = nil
     ) {
         self.todoID = todoID
         self.stepID = stepID
         self.cwd = cwd
         self.prompt = prompt
+        self.model = model
     }
 
     enum CodingKeys: String, CodingKey {
-        case cwd, prompt
+        case cwd, prompt, model
         case todoID = "todo_id"
         case stepID = "step_id"
     }

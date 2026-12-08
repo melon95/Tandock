@@ -7,24 +7,36 @@ import TandockCore
 struct TaskDetailView: View {
     @ObservedObject var model: TaskWorkbenchModel
     let detail: TandockTaskDetail
-    @Binding var workbenchMode: TandockWorkbenchMode
+    var windowWidth: CGFloat = 1240
 
-    @State private var drawerVisible = true
-    @State private var drawerTab: TaskDetailDrawerTab = .diff
+    private static let inspectorAutoCollapseWidth: CGFloat = 1050
+
+    @State private var drawerTab: TaskDetailDrawerTab = .artifacts
+    @State private var inspectorAutoCollapsed = false
     @State private var showingAppendStepSheet = false
     @State private var showingApproveGateSheet = false
     @State private var showingRerunSheet = false
+    @State private var showingCompleteConfirmSheet = false
     @State private var steerDraft = ""
+    @State private var isNearBottom = true
+    @State private var forceScrollToBottomTrigger = 0
 
     private var activeStep: TandockTaskStep? {
         model.selectedStep
     }
 
+    private var activePlugin: TandockPluginSummary? {
+        guard let step = activeStep else { return nil }
+        return model.plugin(for: step.pluginID)
+    }
+
+    private var isRawOutputMode: Bool {
+        model.isPTYMode(for: detail.task.id)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            detailTopBar
-            Divider()
-            stepTabBar
+            taskHeaderAndStepRail
             Divider()
 
             HStack(spacing: 0) {
@@ -32,24 +44,41 @@ struct TaskDetailView: View {
                     if let error = model.errorMessage, !error.isEmpty {
                         errorBar(error)
                     }
-                    eventStreamArea
-                    Divider()
-                    steerInputBar
+                    if isRawOutputMode {
+                        rawOutputReadOnlyArea
+                    } else {
+                        eventStreamArea
+                    }
+                    floatingSteerComposer
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 12)
+                        .padding(.top, 4)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                if drawerVisible {
+                if model.detailInspectorVisible {
                     Divider()
                     TaskDetailDrawerView(
                         model: model,
                         detail: detail,
                         selectedTab: $drawerTab
                     )
-                    .frame(width: 320)
+                    .frame(
+                        minWidth: TandockMetrics.inspectorMinWidth,
+                        idealWidth: TandockMetrics.inspectorWidth,
+                        maxWidth: TandockMetrics.inspectorMaxWidth
+                    )
+                    .frame(width: TandockMetrics.inspectorWidth)
                     .transition(.move(edge: .trailing))
                 }
             }
-            .animation(TandockMotion.panelArea, value: drawerVisible)
+            .animation(TandockMotion.panelArea, value: model.detailInspectorVisible)
+        }
+        .onAppear {
+            applyAutoInspectorCollapse(width: windowWidth)
+        }
+        .onChange(of: windowWidth) { _, newWidth in
+            applyAutoInspectorCollapse(width: newWidth)
         }
         .sheet(isPresented: $showingAppendStepSheet) {
             AppendStepSheetView(
@@ -78,158 +107,182 @@ struct TaskDetailView: View {
                 )
             }
         }
-    }
-
-    // MARK: - Top Bar
-
-    private var detailTopBar: some View {
-        HStack(spacing: 10) {
-            Button {
-                Task { await model.selectTask(nil) }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 11, weight: .semibold))
-                    Text("待办列表")
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
-            }
-            .buttonStyle(TandockPlainButtonStyle())
-
-            Divider().frame(height: 16)
-
-            if let project = model.project(for: detail.task.projectID) {
-                TandockProjectBadge(projectID: project.id, name: project.name)
-            }
-
-            Text(detail.task.title)
-                .font(.system(size: 13, weight: .semibold))
-                .lineLimit(1)
-                .truncationMode(.tail)
-
-            if let branch = detail.task.branchName, !branch.isEmpty {
-                Label(branch, systemImage: "arrow.triangle.branch")
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.primary.opacity(0.05), in: Capsule())
-                    .lineLimit(1)
-            } else if let worktree = detail.task.worktreePath, !worktree.isEmpty {
-                Label(URL(fileURLWithPath: worktree).lastPathComponent, systemImage: "folder.badge.gearshape")
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.primary.opacity(0.05), in: Capsule())
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 8)
-
-            if detail.task.status != .done {
-                Button {
-                    Task {
-                        _ = await model.completeTask(todoID: detail.task.id, cleanupWorktree: true)
-                    }
-                } label: {
-                    Label("标记完成", systemImage: "checkmark.circle")
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                .buttonStyle(.bordered)
-                .tint(Color.tandockOK)
-                .controlSize(.small)
-                .disabled(model.isSubmitting)
-                .help("标记待办完成，记录 final_commit 并清理隔离 Worktree")
-            }
-
-            TandockWorkbenchModeSwitcher(
-                mode: $workbenchMode,
-                attentionCount: model.attentionTaskCount
+        .sheet(isPresented: $showingCompleteConfirmSheet) {
+            CompleteTaskConfirmationSheetView(
+                model: model,
+                detail: detail,
+                isPresented: $showingCompleteConfirmSheet
             )
-
-            Button {
-                withAnimation(TandockMotion.panelArea) {
-                    drawerVisible.toggle()
-                }
-            } label: {
-                Image(systemName: "sidebar.trailing")
-            }
-            .buttonStyle(TandockIconButtonStyle(isOn: drawerVisible))
-            .help(drawerVisible ? "隐藏右侧抽屉" : "显示右侧抽屉 (Artifacts / Diff / Proof)")
         }
-        .padding(.horizontal, 12)
-        .frame(height: TandockMetrics.topBarHeight)
-        .background(Color.tandockChrome)
     }
 
-    // MARK: - Dynamic Step Switcher Bar
+    private func applyAutoInspectorCollapse(width: CGFloat) {
+        if width < Self.inspectorAutoCollapseWidth {
+            guard model.detailInspectorVisible else { return }
+            inspectorAutoCollapsed = true
+            withAnimation(TandockMotion.panelArea) {
+                model.detailInspectorVisible = false
+            }
+        } else if inspectorAutoCollapsed {
+            inspectorAutoCollapsed = false
+            withAnimation(TandockMotion.panelArea) {
+                model.detailInspectorVisible = true
+            }
+        }
+    }
 
-    private var stepTabBar: some View {
-        HStack(spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(Array(detail.steps.enumerated()), id: \.element.id) { index, step in
-                        let isSelected = activeStep?.id == step.id
-                        Button {
-                            model.selectStep(step.id)
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: stepSymbol(step.status))
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundStyle(stepTint(step.status))
-                                Text("Step \(index + 1): \(step.name)")
-                                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
-                                    .foregroundStyle(isSelected ? .primary : .secondary)
-                                Text(step.pluginID)
-                                    .font(.system(size: 10, design: .monospaced))
+    // MARK: - Task Header + Horizontal Workflow Step Rail
+
+    private var taskHeaderAndStepRail: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                if let project = model.project(for: detail.task.projectID) {
+                    TandockProjectBadge(projectID: project.id, name: project.name)
+                }
+
+                Text(detail.task.title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+
+                Spacer(minLength: 8)
+
+                branchBadge
+
+                TandockIconToggle(
+                    systemImage: "sidebar.right",
+                    isOn: model.detailInspectorVisible,
+                    showBorder: false,
+                    help: model.detailInspectorVisible ? "收起右侧检查器 (⌘⌥→)" : "展开右侧检查器 (⌘⌥→)"
+                ) {
+                    inspectorAutoCollapsed = false
+                    withAnimation(TandockMotion.panelArea) {
+                        model.toggleDetailInspector()
+                    }
+                }
+
+                if detail.task.status != .done {
+                    TandockIconButton(
+                        systemImage: "checkmark",
+                        variant: .success,
+                        disabled: model.isSubmitting,
+                        help: "验收完成并移至「已完成」"
+                    ) {
+                        showingCompleteConfirmSheet = true
+                    }
+                }
+            }
+
+            // Horizontal Workflow Step Rail
+            HStack(spacing: 8) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(detail.steps.enumerated()), id: \.element.id) { index, step in
+                            if index > 0 {
+                                Text("→")
+                                    .font(.system(size: 11))
                                     .foregroundStyle(.tertiary)
                             }
-                            .padding(.horizontal, 9)
+                            let isSelected = activeStep?.id == step.id
+                            Button {
+                                model.selectStep(step.id)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Text(stepMarkerGlyph(step.status))
+                                        .font(.system(size: 10.5, weight: .bold))
+                                        .foregroundStyle(stepTint(step.status))
+                                    Text("\(index + 1). \(step.name)")
+                                        .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                        .foregroundStyle(isSelected ? .primary : .secondary)
+                                    Text("(\(model.plugin(for: step.pluginID)?.name ?? step.pluginID))")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .padding(.horizontal, 10)
+                                .frame(height: 26)
+                                .background {
+                                    Capsule()
+                                        .fill(isSelected ? Color.tandockAccent.opacity(0.14) : Color(nsColor: .windowBackgroundColor))
+                                        .overlay {
+                                            Capsule()
+                                                .strokeBorder(isSelected ? Color.tandockAccent : Color.tandockHairline)
+                                        }
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        Button {
+                            showingAppendStepSheet = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 10, weight: .semibold))
+                                Text("追加步骤")
+                                    .font(.system(size: 11.5, weight: .medium))
+                            }
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 10)
                             .frame(height: 26)
                             .background {
-                                RoundedRectangle(cornerRadius: TandockMetrics.cornerRadius, style: .continuous)
-                                    .fill(isSelected ? Color.tandockSelection : Color.primary.opacity(0.04))
-                                    .overlay {
-                                        if isSelected {
-                                            RoundedRectangle(cornerRadius: TandockMetrics.cornerRadius, style: .continuous)
-                                                .strokeBorder(Color.tandockHairline)
-                                        }
-                                    }
+                                Capsule()
+                                    .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                                    .foregroundStyle(Color.secondary.opacity(0.45))
                             }
                         }
                         .buttonStyle(.plain)
+                        .help("动态追加一个新的 Agent 步骤")
                     }
+                }
 
-                    Button {
-                        showingAppendStepSheet = true
-                    } label: {
-                        Label("追加步骤", systemImage: "plus")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 8)
-                            .frame(height: 26)
-                            .background(
-                                Color.primary.opacity(0.04),
-                                in: RoundedRectangle(cornerRadius: TandockMetrics.cornerRadius, style: .continuous)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .help("动态追加一个新的 Agent 步骤")
+                Spacer(minLength: 6)
+
+                if let step = activeStep {
+                    stepActionButtons(for: step)
                 }
             }
-
-            Spacer(minLength: 6)
-
-            if let step = activeStep {
-                stepActionButtons(for: step)
-            }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 36)
-        .background(Color.tandockChrome.opacity(0.6))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+        .background(Color.tandockChrome.opacity(0.55))
+    }
+
+    private var branchBadge: some View {
+        let label: String = {
+            if let branch = detail.task.branchName, !branch.isEmpty {
+                return branch
+            }
+            if let worktree = detail.task.worktreePath, !worktree.isEmpty {
+                return URL(fileURLWithPath: worktree).lastPathComponent
+            }
+            return "主工作区"
+        }()
+        return Label(label, systemImage: "arrow.triangle.branch")
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background(
+                Color(nsColor: .windowBackgroundColor),
+                in: RoundedRectangle(cornerRadius: TandockMetrics.cornerRadius, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: TandockMetrics.cornerRadius, style: .continuous)
+                    .strokeBorder(Color.tandockHairline)
+            }
+            .lineLimit(1)
+    }
+
+    private func stepMarkerGlyph(_ status: TandockStepStatus) -> String {
+        switch status {
+        case .passed: "✓"
+        case .running: "●"
+        case .waitingApproval, .waitingGate: "⏸"
+        case .failed: "✕"
+        case .changesRequested: "↺"
+        case .skipped: "–"
+        case .pending: "○"
+        }
     }
 
     @ViewBuilder
@@ -289,42 +342,71 @@ struct TaskDetailView: View {
 
     private var eventStreamArea: some View {
         ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    if !detail.task.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        taskDescriptionCard
-                    }
-
-                    if model.eventBlocks.isEmpty {
-                        emptyEventStreamPlaceholder
-                    } else {
-                        ForEach(model.eventBlocks) { block in
-                            TaskEventBlockView(
-                                block: block,
-                                isSubmitting: model.isSubmitting,
-                                onApprove: { approvalID, decision in
-                                    guard let stepID = activeStep?.id else { return }
-                                    Task {
-                                        _ = await model.respondApproval(
-                                            todoID: detail.task.id,
-                                            stepID: stepID,
-                                            approvalID: approvalID,
-                                            decision: decision
-                                        )
-                                    }
-                                }
-                            )
-                            .id(block.id)
+            ZStack(alignment: .bottomTrailing) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        if !detail.task.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            taskDescriptionCard
                         }
-                    }
 
-                    Color.clear.frame(height: 1).id("stream-bottom")
+                        if model.eventBlocks.isEmpty {
+                            emptyEventStreamPlaceholder
+                        } else {
+                            ForEach(model.eventBlocks) { block in
+                                TaskEventBlockView(
+                                    block: block,
+                                    isSubmitting: model.isSubmitting,
+                                    onApprove: { approvalID, decision in
+                                        guard let stepID = activeStep?.id else { return }
+                                        Task {
+                                            _ = await model.respondApproval(
+                                                todoID: detail.task.id,
+                                                stepID: stepID,
+                                                approvalID: approvalID,
+                                                decision: decision
+                                            )
+                                        }
+                                    }
+                                )
+                                .id(block.id)
+                            }
+                        }
+
+                        Color.clear
+                            .frame(height: 1)
+                            .id("stream-bottom")
+                            .onAppear { isNearBottom = true }
+                            .onDisappear { isNearBottom = false }
+                    }
+                    .padding(16)
                 }
-                .padding(16)
-            }
-            .onChange(of: model.eventBlocks.count) { _, _ in
-                withAnimation(TandockMotion.scroll) {
-                    proxy.scrollTo("stream-bottom", anchor: .bottom)
+                .onChange(of: model.eventStreamRevision) { _, _ in
+                    guard isNearBottom else { return }
+                    withAnimation(TandockMotion.scroll) {
+                        proxy.scrollTo("stream-bottom", anchor: .bottom)
+                    }
+                }
+                .onChange(of: forceScrollToBottomTrigger) { _, _ in
+                    isNearBottom = true
+                    withAnimation(TandockMotion.scroll) {
+                        proxy.scrollTo("stream-bottom", anchor: .bottom)
+                    }
+                }
+
+                if !isNearBottom && !model.eventBlocks.isEmpty {
+                    Button {
+                        forceScrollToBottomTrigger += 1
+                    } label: {
+                        Label("回到底部", systemImage: "arrow.down")
+                            .font(.system(size: 11, weight: .semibold))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .shadow(color: Color.tandockShadow, radius: 4, y: 2)
+                    .padding(16)
+                    .transition(.opacity)
                 }
             }
         }
@@ -385,52 +467,229 @@ struct TaskDetailView: View {
         .background(Color.tandockErr.opacity(0.10))
     }
 
-    // MARK: - Bottom Steer Input Bar
+    // MARK: - Raw Output (Read-Only) View
 
-    private var steerInputBar: some View {
+    private var rawOutputReadOnlyArea: some View {
+        let ptyTexts = model.eventBlocks.compactMap { block -> String? in
+            if case let .ptyOutput(_, _, text, _) = block { return text }
+            return nil
+        }
+        let stepEvents = model.rawEvents(for: detail.task.id).filter { event in
+            guard let stepID = activeStep?.id else { return true }
+            return event.stepID == stepID
+        }
+
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.text.magnifyingglass")
+                        .foregroundStyle(Color.tandockAccent)
+                    Text("原始输出（只读）· \(activePlugin?.name ?? activeStep?.pluginID ?? "CLI")")
+                        .font(.system(size: 12, weight: .semibold))
+                    Spacer()
+                }
+
+                Divider()
+
+                if !ptyTexts.isEmpty {
+                    Text(ptyTexts.joined(separator: "\n"))
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else if !stepEvents.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("当前步骤无 PTY 原始字节流，以下为真实原始事件日志（只读）：")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        ForEach(stepEvents, id: \.seq) { event in
+                            Text("#\(event.seq) [\(event.eventType)] \(event.payloadJSON)")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("暂无原始输出记录")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Text("此视图用于只读查看 pty.output 与原始事件日志。")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.vertical, 12)
+                }
+            }
+            .padding(14)
+            .tandockCard(cornerRadius: TandockMetrics.radiusCard, elevated: false)
+            .padding(16)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - Floating Steering Composer
+
+    private var floatingSteerComposer: some View {
         let canSendToSession = (activeStep?.providerSessionID?.isEmpty == false)
         let canStartWithPrompt = (activeStep?.status == .pending || activeStep?.status == .failed || activeStep?.status == .changesRequested)
         let enabled = (canSendToSession || canStartWithPrompt) && !model.isSubmitting
 
-        return HStack(spacing: 8) {
-            TextField(
-                canSendToSession ? "向当前步骤发送中途纠偏或补充指令…" : "输入指令并启动当前步骤…",
-                text: $steerDraft
-            )
-            .textFieldStyle(.plain)
-            .font(.system(size: 13))
-            .padding(.horizontal, 10)
-            .frame(height: 32)
-            .background(
-                Color(nsColor: .textBackgroundColor),
-                in: RoundedRectangle(cornerRadius: TandockMetrics.cornerRadius, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: TandockMetrics.cornerRadius, style: .continuous)
-                    .stroke(Color.secondary.opacity(0.22))
-            }
-            .onSubmit { sendSteerMessage() }
-            .disabled(!enabled)
+        return VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                if let step = activeStep {
+                    Text("\(activePlugin?.name ?? step.pluginID) · \(executionModeLabel(step.executionMode))")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .fixedSize()
+                }
 
-            Button {
-                sendSteerMessage()
-            } label: {
-                Image(systemName: "paperplane.fill")
-                    .font(.system(size: 12))
+                if let customActions = activePlugin?.customActions, !customActions.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(customActions, id: \.id) { action in
+                                customActionChip(action)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(minLength: 6)
+
+                TandockIconToggle(
+                    systemImage: "terminal",
+                    activeSystemImage: "text.bubble",
+                    isOn: isRawOutputMode,
+                    size: .mini,
+                    showBorder: false,
+                    help: isRawOutputMode ? "切回结构化对话流" : "查看原始输出（只读）"
+                ) {
+                    model.togglePTYMode(for: detail.task.id)
+                }
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.regular)
-            .disabled(!enabled || steerDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+            Divider()
+
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(
+                    canSendToSession ? "输入纠偏指令，或补充要求发送给当前步骤（⌘↩ 发送）…" : "输入指令并启动当前步骤（⌘↩ 启动）…",
+                    text: $steerDraft,
+                    axis: .vertical
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .lineLimit(1...5)
+                .padding(.vertical, 4)
+                .disabled(!enabled)
+
+                Button {
+                    sendSteerMessage()
+                } label: {
+                    let canSend = enabled && !steerDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 20))
+                        .foregroundStyle(canSend ? Color.tandockAccent : Color.secondary.opacity(0.35))
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.return, modifiers: .command)
+                .help("发送指令 (⌘↩)")
+                .disabled(!enabled || steerDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(Color.tandockChrome.opacity(0.5))
+        .padding(.vertical, 10)
+        .tandockCard(cornerRadius: TandockMetrics.radiusCard, elevated: true)
+    }
+
+    @ViewBuilder
+    private func customActionChip(_ action: TandockPluginCustomAction) -> some View {
+        let stepID = activeStep?.id ?? ""
+        let hasActiveSession = (activeStep?.providerSessionID?.isEmpty == false)
+        let isPreStartConfigurable = (action.id == "model")
+
+        if let options = action.options, !options.isEmpty {
+            let current = model.selectedCustomActionOption(
+                stepID: stepID,
+                actionID: action.id,
+                defaultOption: activeStep?.modelID ?? options.first
+            ) ?? options.first ?? ""
+            let isActionEnabled = (hasActiveSession || isPreStartConfigurable) && !stepID.isEmpty && !model.isSubmitting
+
+            TandockMenuPill(
+                title: current,
+                systemImage: action.id == "model" ? "cpu" : "dial.medium",
+                size: .mini,
+                disabled: !isActionEnabled,
+                help: isActionEnabled ? (action.description ?? action.label) : "\(action.label)（启动步骤后可用）"
+            ) {
+                ForEach(options, id: \.self) { option in
+                    Button {
+                        guard !stepID.isEmpty else { return }
+                        model.setSelectedCustomActionOption(stepID: stepID, actionID: action.id, value: option)
+                        if let step = activeStep, let sessionID = step.providerSessionID, !sessionID.isEmpty {
+                            Task {
+                                _ = await model.sendMessage(
+                                    todoID: detail.task.id,
+                                    stepID: step.id,
+                                    prompt: "/\(action.id) \(option)"
+                                )
+                            }
+                        }
+                    } label: {
+                        if current == option {
+                            Label(option, systemImage: "checkmark")
+                        } else {
+                            Text(option)
+                        }
+                    }
+                }
+            }
+            .help(isActionEnabled ? (action.description ?? action.label) : "启动步骤后可用")
+        } else {
+            let isActionEnabled = hasActiveSession && !stepID.isEmpty && !model.isSubmitting
+            Button {
+                guard let step = activeStep, let sessionID = step.providerSessionID, !sessionID.isEmpty else { return }
+                let commandText = action.id.hasPrefix("/") ? action.id : "/\(action.id)"
+                Task {
+                    _ = await model.sendMessage(todoID: detail.task.id, stepID: step.id, prompt: commandText)
+                }
+            } label: {
+                Text(action.label)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(isActionEnabled ? .secondary : .tertiary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        Color(nsColor: .windowBackgroundColor),
+                        in: RoundedRectangle(cornerRadius: TandockMetrics.radiusChip, style: .continuous)
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius: TandockMetrics.radiusChip, style: .continuous)
+                            .strokeBorder(Color.tandockHairline)
+                    }
+            }
+            .buttonStyle(.plain)
+            .disabled(!isActionEnabled)
+            .opacity(isActionEnabled ? 1 : 0.55)
+            .help(isActionEnabled ? (action.description ?? action.label) : "启动步骤后可用")
+        }
+    }
+
+    private func executionModeLabel(_ mode: TandockStepExecutionMode) -> String {
+        switch mode {
+        case .readOnly: "只读"
+        case .workspaceWrite: "可写"
+        case .fullAccess: "完全权限"
+        case .ptyNative: "PTY"
+        }
     }
 
     private func sendSteerMessage() {
         let text = steerDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, let step = activeStep else { return }
         steerDraft = ""
+        forceScrollToBottomTrigger += 1
         Task {
             if let sessionID = step.providerSessionID, !sessionID.isEmpty {
                 _ = await model.sendMessage(todoID: detail.task.id, stepID: step.id, prompt: text)
@@ -494,10 +753,7 @@ struct TaskEventBlockView: View {
     }
 
     private func textBlockView(_ content: String) -> some View {
-        Text(content)
-            .font(.system(size: 13))
-            .foregroundStyle(.primary)
-            .textSelection(.enabled)
+        TaskMarkdownContentView(markdown: content)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
             .tandockCard(cornerRadius: TandockMetrics.cornerRadius, elevated: false)
@@ -588,24 +844,33 @@ struct TaskEventBlockView: View {
 
             if isExpanded {
                 if let inputJSON, !inputJSON.isEmpty {
-                    Text(inputJSON)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
-                        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 4))
+                    ScrollView([.vertical, .horizontal]) {
+                        Text(inputJSON)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
+                    }
+                    .frame(maxHeight: 220)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 4))
                 }
                 if let diff = result?.diff, !diff.isEmpty {
-                    InlineUnifiedDiffView(diffText: diff)
+                    ScrollView([.vertical, .horizontal]) {
+                        InlineUnifiedDiffView(diffText: diff)
+                    }
+                    .frame(maxHeight: 220)
                 } else if let output = result?.output, !output.isEmpty {
-                    Text(output)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
-                        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 4))
+                    ScrollView([.vertical, .horizontal]) {
+                        Text(output)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
+                    }
+                    .frame(maxHeight: 220)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 4))
                 }
             }
         }
@@ -908,19 +1173,19 @@ struct TaskDetailDrawerView: View {
     private func tabTitle(_ tab: TaskDetailDrawerTab) -> String {
         switch tab {
         case .artifacts:
-            detail.artifacts.isEmpty ? "Artifacts" : "Artifacts (\(detail.artifacts.count))"
+            detail.artifacts.isEmpty ? "产物" : "产物 (\(detail.artifacts.count))"
         case .diff:
             if let count = model.gitStatus?.changes.count, count > 0 {
                 "Diff (\(count))"
             } else {
-                "Diff"
+                "Diff 变更"
             }
         case .proof:
-            model.taskProofs.isEmpty ? "Proof" : "Proof (\(model.taskProofs.count))"
+            model.taskProofs.isEmpty ? "Proof 铁证" : "Proof (\(model.taskProofs.count))"
         }
     }
 
-    // MARK: Artifacts Tab
+    // MARK: Artifacts Tab (Editable)
 
     private var artifactsContent: some View {
         Group {
@@ -928,16 +1193,18 @@ struct TaskDetailDrawerView: View {
                 drawerEmptyState(
                     symbol: "doc.text",
                     title: "暂无任务产物",
-                    message: "步骤生成的 plan.md、review.md 等产物会集中展示在这里，不污染 Git 仓库。"
+                    message: "步骤生成的 plan.md、review.md 等产物会集中展示在这里，可直接编辑且不污染 Git 仓库。"
                 )
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
+                    LazyVStack(alignment: .leading, spacing: 10) {
                         ForEach(detail.artifacts) { artifact in
-                            let expanded = selectedArtifactID == artifact.id
+                            let expanded = selectedArtifactID == nil
+                                ? (artifact.id == detail.artifacts.last?.id)
+                                : (selectedArtifactID == artifact.id)
                             VStack(alignment: .leading, spacing: 6) {
                                 Button {
-                                    selectedArtifactID = expanded ? nil : artifact.id
+                                    selectedArtifactID = expanded ? "" : artifact.id
                                 } label: {
                                     HStack(spacing: 6) {
                                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
@@ -947,9 +1214,14 @@ struct TaskDetailDrawerView: View {
                                             .font(.system(size: 11))
                                             .foregroundStyle(Color.tandockAccent)
                                         Text(artifact.name)
-                                            .font(.system(size: 12, weight: .semibold))
+                                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
                                         Spacer()
-                                        Text("v\(artifact.version)")
+                                        if let saveState = model.artifactSaveStateByID[artifact.id], saveState != .idle {
+                                            Text(saveState == .saving ? "保存中…" : "已保存")
+                                                .font(.system(size: 10, weight: .medium))
+                                                .foregroundStyle(saveState == .saving ? Color.secondary : Color.tandockOK)
+                                        }
+                                        Text("可编辑 · v\(artifact.version)")
                                             .font(.system(size: 10, design: .monospaced))
                                             .foregroundStyle(.secondary)
                                     }
@@ -958,16 +1230,29 @@ struct TaskDetailDrawerView: View {
                                 .buttonStyle(.plain)
 
                                 if expanded {
-                                    Text(artifactBody(artifact))
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(.secondary)
-                                        .textSelection(.enabled)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(8)
-                                        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 4))
+                                    let binding = Binding<String>(
+                                        get: {
+                                            model.editedArtifactDrafts[artifact.id] ?? artifactBody(artifact)
+                                        },
+                                        set: { newValue in
+                                            model.saveEditedArtifact(artifact, content: newValue)
+                                        }
+                                    )
+                                    TextEditor(text: binding)
+                                        .font(.system(size: 11.5, design: .monospaced))
+                                        .frame(minHeight: 180)
+                                        .padding(6)
+                                        .background(
+                                            Color(nsColor: .textBackgroundColor),
+                                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        )
+                                        .overlay {
+                                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                                .strokeBorder(Color.tandockHairline)
+                                        }
                                 }
                             }
-                            .padding(9)
+                            .padding(10)
                             .tandockCard(cornerRadius: TandockMetrics.cornerRadius, elevated: false)
                         }
                     }
@@ -1338,7 +1623,9 @@ struct ApproveGateSheetView: View {
         .onAppear {
             if let existing = latestStepArtifact {
                 artifactName = existing.name
-                if let inline = existing.contentText, !inline.isEmpty {
+                if let draft = model.editedArtifactDrafts[existing.id] {
+                    artifactContent = draft
+                } else if let inline = existing.contentText, !inline.isEmpty {
                     artifactContent = inline
                 } else if !existing.filePath.isEmpty,
                           let disk = try? String(contentsOfFile: existing.filePath, encoding: .utf8) {
@@ -1410,5 +1697,287 @@ struct RerunStepSheetView: View {
         }
         .padding(18)
         .frame(width: 480)
+    }
+}
+
+// MARK: - Complete Task Confirmation Sheet
+
+private struct CompleteTaskConfirmationSheetView: View {
+    @ObservedObject var model: TaskWorkbenchModel
+    let detail: TandockTaskDetail
+    @Binding var isPresented: Bool
+
+    @State private var cleanupWorktree = true
+
+    private var hasWorktree: Bool {
+        if let path = detail.task.worktreePath, !path.isEmpty {
+            return true
+        }
+        return false
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("确认移至已完成", systemImage: "checkmark.circle.fill")
+                    .font(.headline)
+                    .foregroundStyle(Color.tandockOK)
+                Spacer()
+                Button { isPresented = false } label: {
+                    Image(systemName: "xmark")
+                }
+                .buttonStyle(TandockIconButtonStyle(width: 22, height: 22, fontSize: 11))
+            }
+
+            Divider()
+
+            Text("将任务「\(detail.task.title)」标记为已完成，记录最终提交并关闭当前任务标签。")
+                .font(.system(size: 12.5))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if hasWorktree {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(Color.tandockWarn)
+                            .font(.caption)
+                        Text("此任务启用了隔离 Git Worktree")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color.tandockWarn)
+                    }
+                    if let path = detail.task.worktreePath {
+                        Text(path)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                    }
+                    Toggle("同时清理隔离 Worktree（请确认未合并代码已提交或合并）", isOn: $cleanupWorktree)
+                        .toggleStyle(.checkbox)
+                        .font(.system(size: 12))
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    Color.tandockWarn.opacity(0.08),
+                    in: RoundedRectangle(cornerRadius: TandockMetrics.cornerRadius, style: .continuous)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: TandockMetrics.cornerRadius, style: .continuous)
+                        .strokeBorder(Color.tandockWarn.opacity(0.30))
+                }
+            }
+
+            Divider()
+
+            HStack {
+                Spacer()
+                Button("取消") { isPresented = false }
+                    .keyboardShortcut(.cancelAction)
+                Button("确认完成") {
+                    let shouldCleanup = hasWorktree ? cleanupWorktree : false
+                    Task {
+                        if await model.completeTask(todoID: detail.task.id, cleanupWorktree: shouldCleanup) != nil {
+                            isPresented = false
+                            await model.closeTaskTab(detail.task.id)
+                        }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color.tandockOK)
+                .keyboardShortcut(.defaultAction)
+                .disabled(model.isSubmitting)
+            }
+        }
+        .padding(18)
+        .frame(width: 460)
+    }
+}
+
+// MARK: - Markdown Event Stream Renderer
+
+private enum MarkdownSegment: Identifiable {
+    case prose(id: Int, text: String)
+    case codeBlock(id: Int, language: String?, code: String)
+
+    var id: Int {
+        switch self {
+        case let .prose(id, _): id
+        case let .codeBlock(id, _, _): id
+        }
+    }
+}
+
+private struct TaskMarkdownContentView: View {
+    let markdown: String
+
+    var body: some View {
+        let segments = Self.parseSegments(from: markdown)
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(segments) { segment in
+                switch segment {
+                case let .prose(_, text):
+                    proseView(text)
+                case let .codeBlock(_, language, code):
+                    MarkdownCodeBlockView(language: language, code: code)
+                }
+            }
+        }
+    }
+
+    private func proseView(_ text: String) -> some View {
+        let lines = text.components(separatedBy: "\n")
+        return VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if trimmed.isEmpty {
+                    Color.clear.frame(height: 3)
+                } else if trimmed.hasPrefix("### ") {
+                    inlineMarkdownText(String(trimmed.dropFirst(4)))
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .padding(.top, 2)
+                } else if trimmed.hasPrefix("## ") {
+                    inlineMarkdownText(String(trimmed.dropFirst(3)))
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .padding(.top, 3)
+                } else if trimmed.hasPrefix("# ") {
+                    inlineMarkdownText(String(trimmed.dropFirst(2)))
+                        .font(.system(size: 15.5, weight: .bold))
+                        .padding(.top, 4)
+                } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("•")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.secondary)
+                        inlineMarkdownText(String(trimmed.dropFirst(2)))
+                            .font(.system(size: 13))
+                    }
+                    .padding(.leading, 6)
+                } else {
+                    inlineMarkdownText(line)
+                        .font(.system(size: 13))
+                }
+            }
+        }
+        .foregroundStyle(.primary)
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func inlineMarkdownText(_ source: String) -> Text {
+        let options = AttributedString.MarkdownParsingOptions(
+            interpretedSyntax: .inlineOnlyPreservingWhitespace
+        )
+        if let attributed = try? AttributedString(markdown: source, options: options) {
+            return Text(attributed)
+        }
+        return Text(source)
+    }
+
+    private static func parseSegments(from input: String) -> [MarkdownSegment] {
+        var segments: [MarkdownSegment] = []
+        var nextID = 0
+        var proseLines: [String] = []
+        var inCodeFence = false
+        var fenceLanguage: String?
+        var codeLines: [String] = []
+
+        func flushProse() {
+            let joined = proseLines.joined(separator: "\n")
+            if !joined.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                segments.append(.prose(id: nextID, text: joined))
+                nextID += 1
+            }
+            proseLines.removeAll(keepingCapacity: true)
+        }
+
+        func flushCode() {
+            segments.append(.codeBlock(id: nextID, language: fenceLanguage, code: codeLines.joined(separator: "\n")))
+            nextID += 1
+            codeLines.removeAll(keepingCapacity: true)
+            fenceLanguage = nil
+        }
+
+        for line in input.components(separatedBy: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                if !inCodeFence {
+                    flushProse()
+                    inCodeFence = true
+                    let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                    fenceLanguage = lang.isEmpty ? nil : lang
+                } else {
+                    flushCode()
+                    inCodeFence = false
+                }
+            } else if inCodeFence {
+                codeLines.append(line)
+            } else {
+                proseLines.append(line)
+            }
+        }
+
+        if inCodeFence {
+            flushCode()
+        } else {
+            flushProse()
+        }
+
+        return segments
+    }
+}
+
+private struct MarkdownCodeBlockView: View {
+    let language: String?
+    let code: String
+
+    @State private var copied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Text(language ?? "code")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(code, forType: .string)
+                    copied = true
+                    Task {
+                        try? await Task.sleep(for: .seconds(1.5))
+                        copied = false
+                    }
+                } label: {
+                    Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(copied ? Color.tandockOK : Color.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(Color.primary.opacity(0.05))
+
+            Divider()
+
+            ScrollView(.horizontal, showsIndicators: true) {
+                Text(code)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .foregroundStyle(.primary)
+                    .textSelection(.enabled)
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .background(
+            Color(nsColor: .textBackgroundColor).opacity(0.7),
+            in: RoundedRectangle(cornerRadius: TandockMetrics.cornerRadius, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: TandockMetrics.cornerRadius, style: .continuous)
+                .strokeBorder(Color.tandockHairline)
+        }
     }
 }

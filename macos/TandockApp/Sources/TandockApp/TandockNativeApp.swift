@@ -66,18 +66,10 @@ struct TandockNativeApp: App {
                 .keyboardShortcut(.downArrow, modifiers: [.command, .option])
             }
             CommandMenu(commandLocalization.l10n.text("workspaceMenu")) {
-                Button(commandLocalization.l10n.text("commandPalette")) {
-                    postTandockWindowCommand(.showTandockCommandPalette)
-                }
-                .keyboardShortcut("k")
-                Button(commandLocalization.l10n.text("newSessionEllipsis")) {
+                Button("新建待办") {
                     postTandockWindowCommand(.newTandockSession)
                 }
                 .keyboardShortcut("n")
-                Button("切换待办 / 终端工作台") {
-                    postTandockWindowCommand(.toggleTandockWorkbenchMode)
-                }
-                .keyboardShortcut("t", modifiers: [.command, .shift])
                 Divider()
                 Button(commandLocalization.l10n.text("showHideProjectSidebar")) {
                     postTandockWindowCommand(.toggleTandockProjectSidebar)
@@ -87,36 +79,17 @@ struct TandockNativeApp: App {
                     postTandockWindowCommand(.toggleTandockInspector)
                 }
                 .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
-                ForEach(Array(TandockWorkspacePanel.shortcutPanels.enumerated()), id: \.element.id) { index, panel in
-                    Button(commandLocalization.l10n.text("inspectorTabFormat", panel.localizedTitle(commandLocalization.l10n))) {
-                        postTandockWindowCommand(.toggleTandockWorkspacePanel, payload: panel.rawValue)
+                Divider()
+                Button("待办看板") {
+                    postTandockWindowCommand(.selectTandockTabShortcut, payload: 1)
+                }
+                .keyboardShortcut("1")
+                ForEach(2...9, id: \.self) { number in
+                    Button("切换到标签 \(number)") {
+                        postTandockWindowCommand(.selectTandockTabShortcut, payload: number)
                     }
-                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
+                    .keyboardShortcut(KeyEquivalent(Character(String(number))))
                 }
-                Button(commandLocalization.l10n.text("inspectorTabFormat", TandockWorkspacePanel.terminal.localizedTitle(commandLocalization.l10n))) {
-                    postTandockWindowCommand(.toggleTandockWorkspacePanel, payload: TandockWorkspacePanel.terminal.rawValue)
-                }
-                .keyboardShortcut("j")
-                Button(commandLocalization.l10n.text("attentionPanel")) {
-                    postTandockWindowCommand(.toggleTandockWorkspacePanel, payload: TandockWorkspacePanel.attention.rawValue)
-                }
-                Divider()
-                Button(commandLocalization.l10n.text("findCurrentTerminal")) {
-                    postTandockWindowCommand(.requestFindTandockTerminal)
-                }
-                .keyboardShortcut("f")
-                Divider()
-                ForEach(0..<4, id: \.self) { index in
-                    Button(commandLocalization.l10n.text("focusCanvasFormat", index + 1)) {
-                        postTandockWindowCommand(.focusTandockCanvasSlot, payload: index)
-                    }
-                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: [.command, .shift])
-                }
-                Divider()
-                Button(commandLocalization.l10n.text("refreshHistory")) {
-                    postTandockWindowCommand(.refreshTandockHistory)
-                }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
             }
         }
 
@@ -194,8 +167,10 @@ extension Notification.Name {
     static let toggleTandockInspector = Notification.Name("dev.ycode.native.toggle-inspector")
     static let showTandockCommandPalette = Notification.Name("dev.ycode.native.show-command-palette")
     static let saveTandockEditorFile = Notification.Name("dev.ycode.native.save-editor-file")
-    static let toggleTandockWorkbenchMode = Notification.Name("dev.ycode.native.toggle-workbench-mode")
     static let tandockAppearanceSettingsChanged = Notification.Name("dev.ycode.native.appearance-settings-changed")
+    static let tandockWorkflowsDidChange = Notification.Name("dev.ycode.native.workflows-did-change")
+    static let openTandockSettingsSection = Notification.Name("dev.ycode.native.open-settings-section")
+    static let selectTandockTabShortcut = Notification.Name("dev.ycode.native.select-tab-shortcut")
 }
 
 private struct NativeRootView: View {
@@ -203,7 +178,6 @@ private struct NativeRootView: View {
     @StateObject private var taskWorkbenchModel: TaskWorkbenchModel
     private let lockedProjectID: String?
     private let windowToken: String
-    @State private var workbenchMode: TandockWorkbenchMode = .terminal
     @State private var showingBuildInfo = false
     @State private var pendingDelete: ProjectRecord?
     @State private var pendingArchive: SessionMetadata?
@@ -236,11 +210,12 @@ private struct NativeRootView: View {
 
     private var baseWorkspace: some View {
         Group {
-            if workbenchMode == .tasks, lockedProjectID == nil {
+            if lockedProjectID == nil {
                 TaskWorkbenchView(
                     model: taskWorkbenchModel,
-                    workbenchMode: $workbenchMode,
+                    sidebarPresentation: sidebarPresentation,
                     isFullScreen: isFullScreen,
+                    onToggleSidebar: toggleSidebar,
                     onAddProject: openProjectPanel
                 )
             } else if model.projects.isEmpty {
@@ -273,13 +248,6 @@ private struct NativeRootView: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
                 Spacer()
-                if lockedProjectID == nil {
-                    TandockWorkbenchModeSwitcher(
-                        mode: $workbenchMode,
-                        attentionCount: taskWorkbenchModel.attentionTaskCount
-                    )
-                    .padding(.trailing, 10)
-                }
             }
             .padding(.leading, isFullScreen ? 13 : TandockMetrics.trafficLightWidth + 13)
             .frame(height: TandockMetrics.topBarHeight)
@@ -362,28 +330,43 @@ private struct NativeRootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .newTandockSession)) { note in
             guard commandTargetsThisWindow(note) else { return }
-            presentNewSession()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .toggleTandockWorkbenchMode)) { note in
-            guard commandTargetsThisWindow(note), lockedProjectID == nil else { return }
-            withAnimation(TandockMotion.contentSwap) {
-                workbenchMode = workbenchMode == .tasks ? .terminal : .tasks
+            if isTasksWorkbenchActive {
+                taskWorkbenchModel.requestQuickCaptureFocus()
+            } else {
+                presentNewSession()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .requestFindTandockTerminal)) { note in
             guard commandTargetsThisWindow(note) else { return }
+            guard !isTasksWorkbenchActive else { return }
             if let id = model.focusedCanvasSessionID {
                 model.openTerminalSearch(sessionID: id)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .toggleTandockWorkspacePanel)) { note in
             guard commandTargetsThisWindow(note) else { return }
-            guard !model.projects.isEmpty, let raw = note.object as? String, let panel = TandockWorkspacePanel(rawValue: raw) else { return }
+            guard let raw = note.object as? String, let panel = TandockWorkspacePanel(rawValue: raw) else { return }
+            if isTasksWorkbenchActive {
+                if let index = TandockWorkspacePanel.shortcutPanels.firstIndex(of: panel) {
+                    Task { _ = await taskWorkbenchModel.handleTabShortcut(number: index + 1) }
+                }
+                return
+            }
+            guard !model.projects.isEmpty else { return }
             model.togglePanel(panel)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .selectTandockTabShortcut)) { note in
+            guard commandTargetsThisWindow(note), isTasksWorkbenchActive else { return }
+            guard let number = note.object as? Int else { return }
+            Task { _ = await taskWorkbenchModel.handleTabShortcut(number: number) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .closeTandockSession)) { note in
             guard commandTargetsThisWindow(note) else { return }
-            closeFocusedSession()
+            if isTasksWorkbenchActive {
+                Task { _ = await taskWorkbenchModel.closeActiveTaskTabIfNeeded() }
+            } else {
+                closeFocusedSession()
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .focusTandockCanvasSlot)) { note in
             guard commandTargetsThisWindow(note) else { return }
@@ -408,6 +391,12 @@ private struct NativeRootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .toggleTandockInspector)) { note in
             guard commandTargetsThisWindow(note) else { return }
+            if isTasksWorkbenchActive {
+                withAnimation(TandockMotion.panelArea) {
+                    taskWorkbenchModel.toggleDetailInspector()
+                }
+                return
+            }
             guard !model.projects.isEmpty else { return }
             model.toggleInspector()
         }
@@ -599,6 +588,7 @@ private struct NativeRootView: View {
                         return
                     }
                     model.addProject(directory: url)
+                    Task { await taskWorkbenchModel.refreshAll() }
                 }
             }
         }
@@ -609,8 +599,14 @@ private struct NativeRootView: View {
         return model.displayName(for: session)
     }
 
+    private var isTasksWorkbenchActive: Bool {
+        lockedProjectID == nil
+    }
+
     private func toggleSidebar() {
-        guard !model.projects.isEmpty else { return }
+        if !isTasksWorkbenchActive {
+            guard !model.projects.isEmpty else { return }
+        }
         sidebarAutoCollapsed = false
         withAnimation(TandockMotion.panelArea) {
             sidebarPresentation.isExpanded.toggle()
@@ -650,13 +646,6 @@ private struct NativeRootView: View {
                     .padding(.leading, 6)
             }
             Spacer(minLength: 8)
-
-            if lockedProjectID == nil {
-                TandockWorkbenchModeSwitcher(
-                    mode: $workbenchMode,
-                    attentionCount: taskWorkbenchModel.attentionTaskCount
-                )
-            }
 
             Button { showingCommandPalette = true } label: {
                 Image(systemName: "magnifyingglass")
@@ -790,6 +779,7 @@ private struct NativeRootView: View {
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         model.addProject(directory: url)
+        Task { await taskWorkbenchModel.refreshAll() }
     }
 
     private func closeFocusedSession() {

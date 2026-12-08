@@ -624,6 +624,110 @@ struct WorkflowOrchestrationTests {
         #expect(!FileManager.default.fileExists(atPath: worktreePath))
     }
 
+    // MARK: - 4. Custom Workflow Save / Override / Delete Persistence RPC
+
+    @Test("workflow.save and workflow.delete persist to workflows directory, override builtins, restore on delete, and reject invalid inputs")
+    func workflowSaveAndDeletePersistenceOverrideAndRestore() throws {
+        let dataRoot = try makeTempDirectory(prefix: "td-wf-crud")
+        defer { try? FileManager.default.removeItem(at: dataRoot) }
+
+        let socketURL = URL(fileURLWithPath: "/tmp/tandockd-wfcrud-\(UUID().uuidString.prefix(8)).sock")
+        let paths = TandockDaemonPaths(dataRoot: dataRoot, socketURL: socketURL)
+        try TandockNativeDatabase.prepare(at: paths.databaseURL)
+
+        let server = try TandockDaemonServer(paths: paths, daemonVersion: "0.4.0-wfcrud")
+        try server.start()
+        defer { server.stop() }
+
+        let client = TandockDaemonClient(socketURL: socketURL, timeoutSeconds: 5)
+
+        // 1. Save a brand new custom workflow
+        let custom = TandockWorkflowDefinition(
+            id: "security-audit",
+            name: "安全审计与修复",
+            description: "先只读安全审计，再自动修复",
+            steps: [
+                TandockWorkflowStepDefinition(
+                    name: "安全审计",
+                    plugin: "codex",
+                    mode: .readOnly,
+                    promptTemplate: "Audit {{task.title}}",
+                    outputArtifact: "audit.md",
+                    gateAfter: true
+                ),
+                TandockWorkflowStepDefinition(
+                    name: "修复实现",
+                    plugin: "claude-code",
+                    mode: .workspaceWrite,
+                    promptTemplate: "Fix issues from {{prev.artifact}}"
+                )
+            ],
+            source: .global
+        )
+
+        let saveResult = try client.saveWorkflow(custom)
+        #expect(saveResult.workflow.id == "security-audit")
+        #expect(saveResult.workflow.source == .global)
+        #expect(saveResult.workflows.contains { $0.id == "security-audit" && $0.steps.count == 2 })
+
+        let expectedFile = paths.workflowsDirectory.appendingPathComponent("security-audit.json")
+        #expect(FileManager.default.fileExists(atPath: expectedFile.path))
+
+        // Immediately visible via workflow.list
+        let listedAfterSave = try client.listWorkflows()
+        let fetchedCustom = try #require(listedAfterSave.workflows.first { $0.id == "security-audit" })
+        #expect(fetchedCustom.name == "安全审计与修复")
+        #expect(fetchedCustom.steps[0].gateAfter == true)
+        #expect(fetchedCustom.steps[0].outputArtifact == "audit.md")
+
+        // 2. Override a builtin workflow, then delete to restore builtin
+        let overrideBuiltin = TandockWorkflowDefinition(
+            id: TandockWorkflowLoader.planCodeReviewID,
+            name: "自定义三段式",
+            steps: [
+                TandockWorkflowStepDefinition(
+                    name: "自定义规划",
+                    plugin: "antigravity",
+                    mode: .readOnly,
+                    outputArtifact: "plan.md",
+                    gateAfter: true
+                )
+            ],
+            source: .global
+        )
+        let overrideResult = try client.saveWorkflow(overrideBuiltin)
+        let overriddenInList = try #require(overrideResult.workflows.first { $0.id == TandockWorkflowLoader.planCodeReviewID })
+        #expect(overriddenInList.source == .global)
+        #expect(overriddenInList.name == "自定义三段式")
+
+        let restoreResult = try client.deleteWorkflow(id: TandockWorkflowLoader.planCodeReviewID)
+        #expect(restoreResult.deleted == true)
+        let restoredBuiltin = try #require(restoreResult.workflows.first { $0.id == TandockWorkflowLoader.planCodeReviewID })
+        #expect(restoredBuiltin.source == .builtin)
+        #expect(restoredBuiltin.steps.count == 3)
+
+        // 3. Delete custom workflow removes file and disappears from workflow.list
+        let deleteCustomResult = try client.deleteWorkflow(id: "security-audit")
+        #expect(deleteCustomResult.deleted == true)
+        #expect(!FileManager.default.fileExists(atPath: expectedFile.path))
+        #expect(!deleteCustomResult.workflows.contains { $0.id == "security-audit" })
+
+        let listedAfterDelete = try client.listWorkflows()
+        #expect(!listedAfterDelete.workflows.contains { $0.id == "security-audit" })
+
+        // 4. Reject invalid workflow ID (path traversal) with validation error
+        let invalidID = TandockWorkflowDefinition(
+            id: "../escape",
+            name: "Bad ID",
+            steps: [TandockWorkflowStepDefinition(name: "Run", plugin: "codex")]
+        )
+        let badResp = try client.callRaw(
+            method: "workflow.save",
+            params: try .fromEncodable(WorkflowSaveParams(workflow: invalidID))
+        )
+        #expect(badResp.error?.code == JSONRPCError.validationError)
+    }
+
     // MARK: - Helpers
 
     private func waitForTaskDetail(

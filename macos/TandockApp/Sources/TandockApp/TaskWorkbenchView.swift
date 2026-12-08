@@ -2,72 +2,19 @@ import AppKit
 import SwiftUI
 import TandockCore
 
-// MARK: - Workbench Mode Switcher (Shared between Task & Terminal modes)
+// MARK: - Settings Deep-Link Coordinator
 
-struct TandockWorkbenchModeSwitcher: View {
-    @Binding var mode: TandockWorkbenchMode
-    var attentionCount: Int = 0
+@MainActor
+final class TandockSettingsNavigation {
+    static let shared = TandockSettingsNavigation()
+    var pendingSectionRawValue: String?
 
-    var body: some View {
-        HStack(spacing: 2) {
-            modeButton(
-                target: .tasks,
-                title: "待办工作台",
-                symbol: "checklist",
-                badge: attentionCount
-            )
-            modeButton(
-                target: .terminal,
-                title: "终端工作台",
-                symbol: "terminal",
-                badge: 0
-            )
+    func open(section: String? = nil, openSettingsAction: OpenSettingsAction) {
+        pendingSectionRawValue = section
+        if let section {
+            NotificationCenter.default.post(name: .openTandockSettingsSection, object: section)
         }
-        .padding(2)
-        .background(
-            Color.primary.opacity(0.06),
-            in: RoundedRectangle(cornerRadius: TandockMetrics.cornerRadius + 1, style: .continuous)
-        )
-    }
-
-    private func modeButton(
-        target: TandockWorkbenchMode,
-        title: String,
-        symbol: String,
-        badge: Int
-    ) -> some View {
-        let isSelected = mode == target
-        return Button {
-            withAnimation(TandockMotion.contentSwap) {
-                mode = target
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: symbol)
-                    .font(.system(size: 10.5, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
-                if badge > 0 {
-                    Text("\(badge)")
-                        .font(.system(size: 9.5, weight: .bold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 4.5)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill(Color.tandockWarn))
-                }
-            }
-            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-            .padding(.horizontal, 8)
-            .frame(height: 20)
-            .background {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: TandockMetrics.cornerRadius - 1, style: .continuous)
-                        .fill(Color.tandockSelection)
-                        .shadow(color: Color.tandockShadow, radius: 1, y: 1)
-                }
-            }
-        }
-        .buttonStyle(.plain)
+        openSettingsAction()
     }
 }
 
@@ -75,44 +22,54 @@ struct TandockWorkbenchModeSwitcher: View {
 
 struct TaskWorkbenchView: View {
     @ObservedObject var model: TaskWorkbenchModel
-    @Binding var workbenchMode: TandockWorkbenchMode
+    @ObservedObject var sidebarPresentation: TandockSidebarPresentation
     var isFullScreen: Bool
+    let onToggleSidebar: () -> Void
     let onAddProject: () -> Void
 
-    @State private var showingNewTaskSheet = false
-    @State private var showingPluginHealthSheet = false
-    @State private var collapsedGroups: Set<TaskLifecycleGroup> = [.done]
+    @Environment(\.openSettings) private var openSettings
+    @State private var windowWidth: CGFloat = 1240
 
     var body: some View {
-        HStack(spacing: 0) {
-            TaskWorkbenchSidebarView(
+        VStack(spacing: 0) {
+            TaskTopTabBarView(
                 model: model,
+                sidebarExpanded: sidebarPresentation.isExpanded,
                 reservesWindowControlsSpace: !isFullScreen,
-                onAddProject: onAddProject,
-                onOpenPluginHealth: {
-                    showingPluginHealthSheet = true
-                    Task { await model.runPluginHealthCheck() }
-                }
+                onToggleSidebar: onToggleSidebar
             )
-            .frame(width: 248)
 
             Divider()
 
-            VStack(spacing: 0) {
-                if let detail = model.selectedTaskDetail {
-                    TaskDetailView(
+            TandockSidebarLayout(
+                presentation: sidebarPresentation,
+                defaultWidth: 224,
+                minWidth: 200
+            ) {
+                HStack(spacing: 0) {
+                    TaskWorkbenchSidebarView(
                         model: model,
-                        detail: detail,
-                        workbenchMode: $workbenchMode
+                        onAddProject: onAddProject,
+                        onOpenSettings: {
+                            TandockSettingsNavigation.shared.open(section: nil, openSettingsAction: openSettings)
+                        }
                     )
-                } else {
-                    homeTopBar
                     Divider()
-                    homeContent
                 }
+            } detail: {
+                Group {
+                    if case .task = model.activeTab, let detail = model.selectedTaskDetail {
+                        TaskDetailView(model: model, detail: detail, windowWidth: windowWidth)
+                    } else {
+                        boardContentView
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(nsColor: .windowBackgroundColor))
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .windowBackgroundColor))
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            windowWidth = width
         }
         .ignoresSafeArea(.container, edges: .top)
         .onAppear {
@@ -122,97 +79,47 @@ struct TaskWorkbenchView: View {
         .onDisappear {
             model.stopPolling()
         }
-        .sheet(isPresented: $showingNewTaskSheet) {
-            NewTaskSheetView(model: model, isPresented: $showingNewTaskSheet)
-        }
-        .sheet(isPresented: $showingPluginHealthSheet) {
-            TaskPluginHealthSheet(model: model, isPresented: $showingPluginHealthSheet)
+        .onReceive(NotificationCenter.default.publisher(for: .tandockWorkflowsDidChange)) { _ in
+            Task { await model.loadWorkflows(for: model.selectedProjectID) }
         }
     }
 
-    // MARK: - Home Top Bar
+    // MARK: - Board Tab Content
 
-    private var homeTopBar: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 7) {
-                if let projectID = model.selectedProjectID, let project = model.project(for: projectID) {
-                    TandockProjectDot(projectID: project.id, size: 10)
-                    Text(project.name)
-                        .font(.system(size: 13, weight: .semibold))
-                    Text("·")
-                        .foregroundStyle(.tertiary)
+    private var boardContentView: some View {
+        VStack(spacing: 0) {
+            if let error = model.errorMessage, !error.isEmpty {
+                errorBanner(error)
+            }
+
+            if !model.connectionState.isConnected && model.tasks.isEmpty {
+                disconnectedPlaceholder
+            } else if model.isLoading && model.tasks.isEmpty {
+                VStack(spacing: 10) {
+                    ProgressView()
+                    Text("正在连接 tandockd 并加载待办…")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
-                Text(model.globalFilter.title)
-                    .font(.system(size: 13, weight: model.selectedProjectID == nil ? .semibold : .medium))
-                    .foregroundStyle(model.selectedProjectID == nil ? .primary : .secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                VStack(spacing: 14) {
+                    QuickCaptureBarView(
+                        model: model,
+                        onAddProject: onAddProject,
+                        onManageWorkflows: {
+                            TandockSettingsNavigation.shared.open(section: "workflows", openSettingsAction: openSettings)
+                        }
+                    )
 
-                Text("\(model.filteredTasks.count)")
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(Color.primary.opacity(0.06), in: Capsule())
-            }
-
-            Spacer(minLength: 8)
-
-            TandockWorkbenchModeSwitcher(
-                mode: $workbenchMode,
-                attentionCount: model.attentionTaskCount
-            )
-
-            Button {
-                Task { await model.refreshAll() }
-            } label: {
-                Image(systemName: "arrow.clockwise")
-            }
-            .buttonStyle(TandockIconButtonStyle())
-            .help("刷新待办列表")
-            .disabled(model.isLoading)
-
-            Button {
-                showingNewTaskSheet = true
-            } label: {
-                Label("新建待办", systemImage: "plus")
-                    .font(.system(size: 11.5, weight: .semibold))
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-            .disabled(!model.connectionState.isConnected || model.projects.isEmpty)
-        }
-        .padding(.horizontal, 14)
-        .frame(height: TandockMetrics.topBarHeight)
-        .background(Color.tandockChrome)
-    }
-
-    // MARK: - Home Content
-
-    @ViewBuilder
-    private var homeContent: some View {
-        if let error = model.errorMessage, !error.isEmpty {
-            errorBanner(error)
-        }
-
-        if !model.connectionState.isConnected && model.tasks.isEmpty {
-            disconnectedPlaceholder
-        } else if model.isLoading && model.tasks.isEmpty {
-            VStack(spacing: 10) {
-                ProgressView()
-                Text("正在连接 tandockd 并加载待办…")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if model.groupedTasks.isEmpty {
-            emptyTasksPlaceholder
-        } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
-                    ForEach(model.groupedTasks, id: \.group) { entry in
-                        taskGroupSection(group: entry.group, tasks: entry.tasks)
+                    if model.projects.isEmpty && model.tasks.isEmpty {
+                        emptyProjectsPlaceholder
+                    } else {
+                        ThreeColumnKanbanBoardView(model: model)
                     }
                 }
-                .padding(18)
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
     }
@@ -264,160 +171,317 @@ struct TaskWorkbenchView: View {
         .padding(24)
     }
 
-    private var emptyTasksPlaceholder: some View {
+    private var emptyProjectsPlaceholder: some View {
         VStack(spacing: 10) {
-            Image(systemName: "checklist")
+            Image(systemName: "folder.badge.plus")
                 .font(.system(size: 34, weight: .light))
                 .foregroundStyle(.secondary)
-            Text(model.projects.isEmpty ? "请先添加一个项目" : "当前筛选下暂无待办")
+            Text("请先添加一个本地 Git 项目")
                 .font(.headline)
-            Text(model.projects.isEmpty
-                 ? "添加项目后即可创建待办并驱动 Agent 自动执行。"
-                 : "点击右上角「新建待办」，选择 CLI 插件即可一键直出执行。")
+            Text("添加项目后即可使用上方极速创建条派发单个 CLI 或多步骤协作工作流。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 360)
-            if model.projects.isEmpty {
-                Button("添加项目") { onAddProject() }
-                    .buttonStyle(.borderedProminent)
-            } else {
-                Button("新建待办") { showingNewTaskSheet = true }
-                    .buttonStyle(.borderedProminent)
-            }
+                .frame(maxWidth: 380)
+            Button("添加项目") { onAddProject() }
+                .buttonStyle(.borderedProminent)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(24)
     }
+}
 
-    private func taskGroupSection(group: TaskLifecycleGroup, tasks: [TandockTask]) -> some View {
-        let isCollapsed = collapsedGroups.contains(group)
-        return VStack(alignment: .leading, spacing: 10) {
-            Button {
-                withAnimation(TandockMotion.hover) {
-                    if isCollapsed {
-                        collapsedGroups.remove(group)
-                    } else {
-                        collapsedGroups.insert(group)
+// MARK: - Top Multi-Task Tab Bar
+
+struct TaskTopTabBarView: View {
+    @ObservedObject var model: TaskWorkbenchModel
+    var sidebarExpanded: Bool
+    var reservesWindowControlsSpace: Bool
+    let onToggleSidebar: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button(action: onToggleSidebar) {
+                Image(systemName: "sidebar.leading")
+            }
+            .buttonStyle(TandockIconButtonStyle(isOn: sidebarExpanded))
+            .help(sidebarExpanded ? "折叠侧边栏 (⌘B)" : "展开侧边栏 (⌘B)")
+
+            pinnedBoardTab
+
+            if !model.openTabTasks.isEmpty {
+                Divider()
+                    .frame(height: 16)
+                    .padding(.horizontal, 2)
+
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 5) {
+                            ForEach(model.openTabTasks) { task in
+                                TaskTabPillView(
+                                    task: task,
+                                    isActive: model.activeTab == .task(task.id),
+                                    onActivate: {
+                                        Task { await model.activateTaskTab(task.id) }
+                                    },
+                                    onClose: {
+                                        Task { await model.closeTaskTab(task.id) }
+                                    }
+                                )
+                                .id(task.id)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .onChange(of: model.activeTab) { _, newTab in
+                        if case let .task(taskID) = newTab {
+                            withAnimation(TandockMotion.scroll) {
+                                proxy.scrollTo(taskID, anchor: .center)
+                            }
+                        }
+                    }
+                    .onChange(of: model.openTabTaskIDs) { _, _ in
+                        if case let .task(taskID) = model.activeTab {
+                            withAnimation(TandockMotion.scroll) {
+                                proxy.scrollTo(taskID, anchor: .center)
+                            }
+                        }
                     }
                 }
-            } label: {
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, reservesWindowControlsSpace ? TandockMetrics.trafficLightWidth + 10 : 12)
+        .padding(.trailing, 12)
+        .frame(height: TandockMetrics.topBarHeight)
+        .background(Color.tandockChrome)
+    }
+
+    private var pinnedBoardTab: some View {
+        let isActive = model.activeTab == .board
+        return Button {
+            model.activateBoardTab()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "square.grid.3x1.below.line.grid.1x2")
+                    .font(.system(size: 11, weight: .semibold))
+                Text("待办看板")
+                    .font(.system(size: 12, weight: isActive ? .semibold : .medium))
+            }
+            .foregroundStyle(isActive ? Color.primary : Color.secondary)
+            .padding(.horizontal, 11)
+            .frame(height: 28)
+            .background {
+                RoundedRectangle(cornerRadius: TandockMetrics.cornerRadius + 1, style: .continuous)
+                    .fill(isActive ? Color(nsColor: .windowBackgroundColor) : Color.clear)
+                    .overlay {
+                        if isActive {
+                            RoundedRectangle(cornerRadius: TandockMetrics.cornerRadius + 1, style: .continuous)
+                                .strokeBorder(Color.tandockHairline)
+                        }
+                    }
+                    .shadow(color: isActive ? Color.tandockShadow : .clear, radius: 1, y: 1)
+            }
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help("待办看板 (⌘1)")
+    }
+}
+
+private struct TaskTabPillView: View {
+    let task: TandockTask
+    let isActive: Bool
+    let onActivate: () -> Void
+    let onClose: () -> Void
+
+    @State private var hovering = false
+
+    private var showsCloseButton: Bool {
+        isActive || hovering
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button(action: onActivate) {
                 HStack(spacing: 6) {
-                    Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                        .frame(width: 12)
-                    Image(systemName: group.symbolName)
-                        .font(.system(size: 12))
-                        .foregroundStyle(groupTint(group))
-                    Text(group.title)
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(.primary)
-                    Text("\(tasks.count)")
-                        .font(.system(size: 11, weight: .medium).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(groupTint(group).opacity(0.12), in: Capsule())
-                    Spacer()
+                    TaskStatusDotView(task: task, size: 7)
+                    Text(task.title)
+                        .font(.system(size: 12, weight: isActive ? .semibold : .regular))
+                        .foregroundStyle(isActive ? Color.primary : Color.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
-            if !isCollapsed {
-                LazyVStack(spacing: 10) {
-                    ForEach(tasks) { task in
-                        TaskCardView(
-                            task: task,
-                            project: model.project(for: task.projectID),
-                            steps: model.steps(for: task.id),
-                            onOpen: {
-                                Task { await model.selectTask(task.id) }
-                            },
-                            onStart: {
-                                Task {
-                                    await model.selectTask(task.id)
-                                    _ = await model.startTask(todoID: task.id)
-                                }
-                            }
-                        )
-                    }
-                }
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .opacity(showsCloseButton ? 1 : 0)
+            .allowsHitTesting(showsCloseButton)
+            .help("关闭标签 (⌘W)")
         }
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .frame(height: 28)
+        .frame(maxWidth: 210)
+        .background {
+            RoundedRectangle(cornerRadius: TandockMetrics.cornerRadius + 1, style: .continuous)
+                .fill(isActive ? Color(nsColor: .windowBackgroundColor) : (hovering ? Color.primary.opacity(0.06) : Color.primary.opacity(0.025)))
+                .overlay {
+                    RoundedRectangle(cornerRadius: TandockMetrics.cornerRadius + 1, style: .continuous)
+                        .strokeBorder(isActive ? Color.tandockHairline : Color.clear)
+                }
+                .shadow(color: isActive ? Color.tandockShadow : .clear, radius: 1, y: 1)
+        }
+        .onHover { hovering = $0 }
+    }
+}
+
+// MARK: - Status Dot Helper
+
+struct TaskStatusDotView: View {
+    let task: TandockTask
+    var size: CGFloat = 7
+
+    var body: some View {
+        Circle()
+            .fill(dotColor)
+            .frame(width: size, height: size)
     }
 
-    private func groupTint(_ group: TaskLifecycleGroup) -> Color {
-        switch group {
-        case .attention: Color.tandockWarn
-        case .inProgress: Color.tandockAccent
-        case .todo: Color.secondary
-        case .done: Color.tandockOK
+    private var dotColor: Color {
+        switch task.attentionState {
+        case .gateWaiting, .approvalNeeded:
+            return Color.tandockWarn
+        case .failed:
+            return Color.tandockErr
+        case .reviewReady:
+            return Color.tandockOK
+        case .none:
+            switch task.status {
+            case .doing: return Color.tandockAccent
+            case .done: return Color.tandockOK.opacity(0.65)
+            case .todo: return Color.secondary.opacity(0.55)
+            }
         }
     }
 }
 
-// MARK: - Left Sidebar
+// MARK: - Minimal Left Sidebar
 
 struct TaskWorkbenchSidebarView: View {
     @ObservedObject var model: TaskWorkbenchModel
-    var reservesWindowControlsSpace: Bool
     let onAddProject: () -> Void
-    let onOpenPluginHealth: () -> Void
+    let onOpenSettings: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("待办工作台")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-            }
-            .padding(.leading, reservesWindowControlsSpace ? TandockMetrics.trafficLightWidth + 8 : 14)
-            .padding(.trailing, 10)
-            .frame(height: TandockMetrics.topBarHeight)
-
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    globalFiltersSection
-                    projectsSection
+                VStack(alignment: .leading, spacing: 18) {
+                    projectScopeSection
+                    statusSummarySection
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 12)
             }
 
             Divider()
-            sidebarFooter
+
+            Button(action: onOpenSettings) {
+                HStack(spacing: 8) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 12))
+                    Text("设置")
+                        .font(.system(size: 12.5, weight: .medium))
+                    Spacer()
+                    Text("⌘,")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .tandockRow(isSelected: false, selection: .quiet)
+            }
+            .buttonStyle(.plain)
+            .padding(8)
         }
         .background(Color.tandockChrome)
     }
 
-    private var globalFiltersSection: some View {
+    private var projectScopeSection: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("全局视图")
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(.tertiary)
-                .padding(.horizontal, 8)
-                .padding(.bottom, 2)
+            HStack {
+                Text("项目范围")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                Spacer()
+                Button(action: onAddProject) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .medium))
+                }
+                .buttonStyle(TandockIconButtonStyle(width: 20, height: 20, fontSize: 11))
+                .help("添加本地 Git 项目 (⌘O)")
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 4)
 
-            ForEach(TaskWorkbenchFilter.allCases) { filter in
-                let isSelected = model.selectedProjectID == nil && model.globalFilter == filter && model.selectedTaskID == nil
+            let allSelected = model.activeTab == .board && model.selectedProjectID == nil
+            Button {
+                model.selectedProjectID = nil
+                model.activateBoardTab()
+            } label: {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(Color.tandockAccent)
+                        .frame(width: 7, height: 7)
+                    Text("全部项目")
+                        .font(.system(size: 12.5, weight: allSelected ? .semibold : .regular))
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text("\(model.tasks.count)")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 8)
+                .frame(height: TandockMetrics.rowHeight)
+                .tandockRow(isSelected: allSelected, selection: .raised)
+            }
+            .buttonStyle(.plain)
+
+            ForEach(model.projects) { project in
+                let isSelected = model.activeTab == .board && model.selectedProjectID == project.id
+                let count = model.taskCount(for: project.id)
+                let hasActive = model.hasActiveWork(in: project.id)
                 Button {
-                    model.selectedProjectID = nil
-                    model.globalFilter = filter
-                    Task { await model.selectTask(nil) }
+                    model.selectedProjectID = project.id
+                    model.activateBoardTab()
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: filter.symbolName)
-                            .font(.system(size: 12))
-                            .foregroundStyle(filter == .attention && model.attentionTaskCount > 0 ? Color.tandockWarn : Color.secondary)
-                            .frame(width: 16)
-                        Text(filter.title)
+                        TandockProjectDot(projectID: project.id, size: 8)
+                        Text(project.name)
                             .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
                             .foregroundStyle(.primary)
-                        Spacer()
-                        filterCountBadge(for: filter)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 4)
+                        if hasActive {
+                            Circle()
+                                .fill(Color.tandockOK)
+                                .frame(width: 6, height: 6)
+                        }
+                        Text("\(count)")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, 8)
                     .frame(height: TandockMetrics.rowHeight)
@@ -428,230 +492,663 @@ struct TaskWorkbenchSidebarView: View {
         }
     }
 
-    @ViewBuilder
-    private func filterCountBadge(for filter: TaskWorkbenchFilter) -> some View {
-        switch filter {
-        case .all:
-            Text("\(model.tasks.count)")
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(.secondary)
-        case .attention:
-            if model.attentionTaskCount > 0 {
-                Text("\(model.attentionTaskCount)")
-                    .font(.system(size: 10, weight: .bold).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 5.5)
-                    .padding(.vertical, 1)
-                    .background(Capsule().fill(Color.tandockWarn))
-            } else {
-                Text("0")
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(.tertiary)
-            }
-        case .inProgress:
-            Text("\(model.inProgressTaskCount)")
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(model.inProgressTaskCount > 0 ? Color.tandockAccentText : Color.tandockLabel3)
-        }
-    }
-
-    private var projectsSection: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Text("项目列表")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                Spacer()
-                Button(action: onAddProject) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 11))
-                }
-                .buttonStyle(TandockIconButtonStyle(width: 20, height: 20, fontSize: 11))
-                .help("添加项目")
-            }
-            .padding(.horizontal, 8)
-            .padding(.bottom, 2)
-
-            if model.projects.isEmpty {
-                Text("暂无项目")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-            } else {
-                ForEach(model.projects) { project in
-                    let isSelected = model.selectedProjectID == project.id && model.selectedTaskID == nil
-                    Button {
-                        model.selectedProjectID = project.id
-                        model.globalFilter = .all
-                        Task { await model.selectTask(nil) }
-                    } label: {
-                        HStack(spacing: 8) {
-                            TandockProjectDot(projectID: project.id, size: 9)
-                            Text(project.name)
-                                .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                            Spacer(minLength: 4)
-                            if project.pendingAttentionCount > 0 {
-                                Text("\(project.pendingAttentionCount)")
-                                    .font(.system(size: 9.5, weight: .bold).monospacedDigit())
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(Capsule().fill(Color.tandockWarn))
-                            }
-                            if project.todoCount > 0 {
-                                Text("\(project.todoCount)")
-                                    .font(.system(size: 11).monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(.horizontal, 8)
-                        .frame(height: TandockMetrics.rowHeight)
-                        .tandockRow(isSelected: isSelected, selection: .raised)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    private var sidebarFooter: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(connectionDotColor)
-                    .frame(width: 7, height: 7)
-                Text(model.connectionState.statusLabel)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer()
-                if !model.connectionState.isConnected {
-                    Button("重连") {
-                        Task { await model.refreshAll() }
-                    }
-                    .buttonStyle(TandockPlainButtonStyle())
-                    .font(.system(size: 11, weight: .medium))
-                }
-            }
-
-            Button(action: onOpenPluginHealth) {
-                HStack(spacing: 6) {
-                    Image(systemName: "stethoscope")
-                        .font(.system(size: 11.5))
-                    Text("插件体检与热加载")
-                        .font(.system(size: 11.5, weight: .medium))
-                    Spacer()
-                    Text("\(model.plugins.count)")
-                        .font(.system(size: 10.5).monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
+    private var statusSummarySection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("任务概览")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.tertiary)
                 .padding(.horizontal, 8)
-                .frame(height: 26)
+                .padding(.bottom, 2)
+
+            statusCountRow(
+                title: "待处理",
+                count: model.attentionTaskCount,
+                color: model.attentionTaskCount > 0 ? Color.tandockWarn : Color.secondary.opacity(0.45)
+            )
+            statusCountRow(
+                title: "进行中",
+                count: model.inProgressTaskCount,
+                color: Color.tandockAccent
+            )
+            statusCountRow(
+                title: "待开始",
+                count: model.todoTaskCount,
+                color: Color.secondary.opacity(0.6)
+            )
+            statusCountRow(
+                title: "已完成",
+                count: model.doneTaskCount,
+                color: Color.tandockOK
+            )
+        }
+    }
+
+    private func statusCountRow(title: String, count: Int, color: Color) -> some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(color)
+                .frame(width: 6.5, height: 6.5)
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text("\(count)")
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(count > 0 ? .primary : .tertiary)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 24)
+    }
+}
+
+// MARK: - Inline Quick Capture Bar
+
+struct QuickCaptureBarView: View {
+    @ObservedObject var model: TaskWorkbenchModel
+    let onAddProject: () -> Void
+    let onManageWorkflows: () -> Void
+
+    @State private var titleDraft = ""
+    @State private var descriptionDraft = ""
+    @State private var showingDescription = false
+    @State private var selectedProjectID = ""
+    @FocusState private var titleFieldFocused: Bool
+
+    private var availablePlugins: [(id: String, name: String)] {
+        if !model.plugins.isEmpty {
+            return model.plugins.map { ($0.id, $0.name) }
+        }
+        return [
+            ("antigravity", "Antigravity CLI"),
+            ("claude-code", "Claude Code"),
+            ("codex", "Codex CLI")
+        ]
+    }
+
+    private var executionDisplayIcon: String {
+        switch model.quickCaptureExecutionTarget {
+        case let .singlePlugin(pluginID):
+            switch pluginID {
+            case "antigravity": return "sparkles"
+            case "claude-code": return "bolt.horizontal.circle"
+            case "codex": return "cpu"
+            default: return "terminal"
+            }
+        case .workflow:
+            return "point.3.connected.trianglepath.dotted"
+        }
+    }
+
+    private var executionDisplayLabel: String {
+        switch model.quickCaptureExecutionTarget {
+        case let .singlePlugin(pluginID):
+            let raw = availablePlugins.first(where: { $0.id == pluginID })?.name ?? pluginID
+            return raw.replacingOccurrences(of: " CLI", with: "")
+        case let .workflow(workflowID):
+            if let wf = model.workflows.first(where: { $0.id == workflowID }) {
+                return wf.name
+            }
+            return workflowID
+        }
+    }
+
+    private var canSubmit: Bool {
+        !titleDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !selectedProjectID.isEmpty
+            && model.connectionState.isConnected
+            && !model.isSubmitting
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "plus")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Color.tandockAccent)
+
+                TextField(
+                    "快速记一条待办，回车加入「待开始」，⌘↩ 立即启动…",
+                    text: $titleDraft
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 13.5))
+                .focused($titleFieldFocused)
+                .onSubmit {
+                    submit(startImmediately: false)
+                }
+
+                TandockIconToggle(
+                    systemImage: "doc.plaintext",
+                    activeSystemImage: "text.alignleft",
+                    isOn: showingDescription || !descriptionDraft.isEmpty,
+                    size: .small,
+                    showBorder: false,
+                    help: showingDescription ? "收起详细描述" : "添加详细描述（填充 {{task.description}}）"
+                ) {
+                    withAnimation(TandockMotion.hover) {
+                        showingDescription.toggle()
+                    }
+                }
+            }
+
+            if showingDescription {
+                TextField(
+                    "可选详细描述、上下文或验收要求（填充 {{task.description}}）…",
+                    text: $descriptionDraft,
+                    axis: .vertical
+                )
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .lineLimit(2...5)
+                .padding(8)
                 .background(
-                    Color.primary.opacity(0.05),
+                    Color(nsColor: .textBackgroundColor).opacity(0.75),
                     in: RoundedRectangle(cornerRadius: TandockMetrics.cornerRadius, style: .continuous)
                 )
+                .overlay {
+                    RoundedRectangle(cornerRadius: TandockMetrics.cornerRadius, style: .continuous)
+                        .strokeBorder(Color.tandockHairline)
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(!model.connectionState.isConnected)
+
+            Divider()
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    projectPickerControl
+                    executionModePickerControl
+                    worktreeToggleControl
+                    Spacer(minLength: 8)
+                    submitButtons(compact: false)
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        projectPickerControl
+                        executionModePickerControl
+                        Spacer(minLength: 0)
+                    }
+                    HStack(spacing: 8) {
+                        worktreeToggleControl
+                        Spacer(minLength: 8)
+                        submitButtons(compact: true)
+                    }
+                }
+            }
         }
-        .padding(10)
+        .padding(12)
+        .tandockCard(cornerRadius: TandockMetrics.radiusCard, elevated: false)
+        .onAppear {
+            syncDefaults()
+        }
+        .onChange(of: model.selectedProjectID) { _, newValue in
+            if let newValue {
+                selectedProjectID = newValue
+            }
+        }
+        .onChange(of: model.projects) { _, _ in
+            syncDefaults()
+        }
+        .onChange(of: model.plugins) { _, _ in
+            if case let .singlePlugin(id) = model.quickCaptureExecutionTarget,
+               !availablePlugins.contains(where: { $0.id == id }),
+               let first = availablePlugins.first {
+                model.quickCaptureExecutionTarget = .singlePlugin(first.id)
+            }
+        }
+        .onChange(of: model.quickCaptureFocusRequestID) { _, _ in
+            titleFieldFocused = true
+        }
     }
 
-    private var connectionDotColor: Color {
-        switch model.connectionState {
-        case .connected: Color.tandockOK
-        case .connecting: Color.tandockWarn
-        case .disconnected: Color.tandockErr
+    @ViewBuilder
+    private var projectPickerControl: some View {
+        if model.projects.isEmpty {
+            Button("添加项目…", action: onAddProject)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        } else {
+            TandockMenuPill(
+                title: model.project(for: selectedProjectID)?.name ?? "选择项目",
+                systemImage: "folder",
+                help: "选择目标项目"
+            ) {
+                ForEach(model.projects) { project in
+                    Button {
+                        selectedProjectID = project.id
+                        Task { await model.loadWorkflows(for: project.id) }
+                    } label: {
+                        if selectedProjectID == project.id {
+                            Label(project.name, systemImage: "checkmark")
+                        } else {
+                            Text(project.name)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var executionModePickerControl: some View {
+        TandockMenuPill(
+            title: executionDisplayLabel,
+            systemImage: executionDisplayIcon,
+            help: "选择执行 CLI 或协作工作流"
+        ) {
+            Section("单个 CLI") {
+                ForEach(availablePlugins, id: \.id) { plugin in
+                    Button {
+                        model.quickCaptureExecutionTarget = .singlePlugin(plugin.id)
+                    } label: {
+                        if model.quickCaptureExecutionTarget == .singlePlugin(plugin.id) {
+                            Label(plugin.name, systemImage: "checkmark")
+                        } else {
+                            Text(plugin.name)
+                        }
+                    }
+                }
+            }
+
+            Section("协作工作流") {
+                ForEach(model.multiStepWorkflows) { wf in
+                    Button {
+                        model.quickCaptureExecutionTarget = .workflow(wf.id)
+                    } label: {
+                        let label = "\(wf.name) (\(wf.steps.count)步)"
+                        if model.quickCaptureExecutionTarget == .workflow(wf.id) {
+                            Label(label, systemImage: "checkmark")
+                        } else {
+                            Text(label)
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            Button {
+                onManageWorkflows()
+            } label: {
+                Label("管理工作流…", systemImage: "slider.horizontal.3")
+            }
+        }
+    }
+
+    private var worktreeToggleControl: some View {
+        TandockIconToggle(
+            systemImage: "arrow.triangle.branch",
+            isOn: model.quickCaptureUseWorktree,
+            help: model.quickCaptureUseWorktree ? "已开启 Git Worktree 隔离（点击关闭）" : "启用 Git Worktree 隔离"
+        ) {
+            model.quickCaptureUseWorktree.toggle()
+        }
+    }
+
+    private func submitButtons(compact: Bool) -> some View {
+        HStack(spacing: 6) {
+            TandockIconButton(
+                systemImage: "tray.and.arrow.down",
+                variant: .outline,
+                disabled: !canSubmit,
+                help: "加入「待开始」(↩)"
+            ) {
+                submit(startImmediately: false)
+            }
+
+            TandockActionButton(
+                title: compact ? nil : "启动",
+                systemImage: "play.fill",
+                variant: .primary,
+                disabled: !canSubmit,
+                help: "立即启动任务并打开新 Tab (⌘↩)"
+            ) {
+                submit(startImmediately: true)
+            }
+            .keyboardShortcut(.return, modifiers: .command)
+        }
+    }
+
+    private func syncDefaults() {
+        if selectedProjectID.isEmpty || !model.projects.contains(where: { $0.id == selectedProjectID }) {
+            selectedProjectID = model.selectedProjectID ?? model.projects.first?.id ?? ""
+        }
+        if case let .singlePlugin(id) = model.quickCaptureExecutionTarget,
+           !availablePlugins.contains(where: { $0.id == id }) {
+            model.quickCaptureExecutionTarget = .singlePlugin(model.defaultPluginID)
+        }
+    }
+
+    private func submit(startImmediately: Bool) {
+        let trimmed = titleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !selectedProjectID.isEmpty else { return }
+        let description = descriptionDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let execution = model.quickCaptureExecutionTarget
+        let projectID = selectedProjectID
+        let worktree = model.quickCaptureUseWorktree
+        titleDraft = ""
+        descriptionDraft = ""
+        showingDescription = false
+
+        Task {
+            _ = await model.createTask(
+                projectID: projectID,
+                title: trimmed,
+                description: description,
+                execution: execution,
+                useWorktree: worktree,
+                startImmediately: startImmediately,
+                openTab: startImmediately
+            )
         }
     }
 }
 
-// MARK: - Task Card
+// MARK: - Three-Column Kanban Board
 
-struct TaskCardView: View {
+struct ThreeColumnKanbanBoardView: View {
+    @ObservedObject var model: TaskWorkbenchModel
+
+    private static let columnMinWidth: CGFloat = 260
+    private static let columnSpacing: CGFloat = 14
+    private static let minThreeColumnWidth: CGFloat = columnMinWidth * 3 + columnSpacing * 2
+
+    var body: some View {
+        GeometryReader { proxy in
+            if proxy.size.width < Self.minThreeColumnWidth {
+                ScrollView(.horizontal, showsIndicators: true) {
+                    HStack(alignment: .top, spacing: Self.columnSpacing) {
+                        ForEach(TaskBoardColumn.allCases) { column in
+                            KanbanColumnView(
+                                model: model,
+                                column: column,
+                                tasks: model.boardTasks(for: column)
+                            )
+                            .frame(width: 268)
+                            .frame(minHeight: proxy.size.height, maxHeight: proxy.size.height, alignment: .top)
+                        }
+                    }
+                    .padding(.bottom, 4)
+                }
+            } else {
+                HStack(alignment: .top, spacing: Self.columnSpacing) {
+                    ForEach(TaskBoardColumn.allCases) { column in
+                        KanbanColumnView(
+                            model: model,
+                            column: column,
+                            tasks: model.boardTasks(for: column)
+                        )
+                        .frame(minWidth: Self.columnMinWidth, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct KanbanColumnView: View {
+    @ObservedObject var model: TaskWorkbenchModel
+    let column: TaskBoardColumn
+    let tasks: [TandockTask]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(columnDotColor)
+                    .frame(width: 8, height: 8)
+                Text(column.title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                if let subtitle = column.subtitle {
+                    Text("（\(subtitle)）")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text("\(tasks.count)")
+                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                    .foregroundStyle(column == .doing && !tasks.isEmpty ? Color.tandockAccent : Color.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(
+                        Color(nsColor: .windowBackgroundColor),
+                        in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .strokeBorder(Color.tandockHairline)
+                    }
+            }
+            .padding(.horizontal, 4)
+
+            ScrollView {
+                if tasks.isEmpty {
+                    Text(emptyMessage)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.tertiary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 28)
+                } else {
+                    LazyVStack(spacing: 10) {
+                        ForEach(tasks) { task in
+                            KanbanTaskCardView(
+                                task: task,
+                                project: model.project(for: task.projectID),
+                                steps: model.steps(for: task.id),
+                                isOpenedInTab: model.openTabTaskIDs.contains(task.id),
+                                isSubmitting: model.isSubmitting,
+                                onOpen: {
+                                    Task { await model.openTaskTab(task.id) }
+                                },
+                                onStart: {
+                                    Task {
+                                        await model.openTaskTab(task.id)
+                                        _ = await model.startTask(todoID: task.id)
+                                    }
+                                },
+                                onQuickApproveGate: { step in
+                                    Task {
+                                        _ = await model.approveStepGate(
+                                            todoID: task.id,
+                                            stepID: step.id,
+                                            autoStartNext: true
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                    }
+                    .padding(.bottom, 8)
+                }
+            }
+        }
+        .padding(12)
+        .background(
+            Color.tandockChrome.opacity(0.45),
+            in: RoundedRectangle(cornerRadius: TandockMetrics.radiusCard, style: .continuous)
+        )
+    }
+
+    private var columnDotColor: Color {
+        switch column {
+        case .todo: Color.secondary.opacity(0.7)
+        case .doing: Color.tandockAccent
+        case .done: Color.tandockOK
+        }
+    }
+
+    private var emptyMessage: String {
+        switch column {
+        case .todo: "暂无待开始任务"
+        case .doing: "暂无进行中任务"
+        case .done: "暂无已完成任务"
+        }
+    }
+}
+
+// MARK: - Kanban Task Card
+
+struct KanbanTaskCardView: View {
     let task: TandockTask
     let project: TandockDaemonProjectSummary?
     let steps: [TandockTaskStep]
+    let isOpenedInTab: Bool
+    let isSubmitting: Bool
     let onOpen: () -> Void
     let onStart: () -> Void
+    let onQuickApproveGate: (TandockTaskStep) -> Void
 
     @State private var hovering = false
 
+    private var waitingGateStep: TandockTaskStep? {
+        steps.first { $0.status == .waitingGate }
+    }
+
+    private var attentionStripColor: Color? {
+        switch task.attentionState {
+        case .gateWaiting, .approvalNeeded:
+            return Color.tandockWarn
+        case .failed:
+            return Color.tandockErr
+        case .reviewReady:
+            return Color.tandockOK
+        case .none:
+            return task.status == .doing ? Color.tandockAccent : nil
+        }
+    }
+
+    private var statusSummaryText: String {
+        switch task.attentionState {
+        case .gateWaiting:
+            if let artifact = waitingGateStep?.outputArtifact, !artifact.isEmpty {
+                return "等待批准 \(artifact)"
+            }
+            return "等待卡点确认"
+        case .approvalNeeded:
+            return "等待工具审批"
+        case .reviewReady:
+            return "检验通过 · 待验收"
+        case .failed:
+            return "执行失败"
+        case .none:
+            switch task.status {
+            case .todo:
+                return steps.count > 1 ? "待开始 · \(steps.count) 步" : "待开始 · 单步"
+            case .doing:
+                if let running = steps.first(where: { $0.status == .running }) {
+                    return "\(running.pluginID) · 执行中"
+                }
+                return "进行中"
+            case .done:
+                if let commit = task.finalCommit, !commit.isEmpty {
+                    return "commit \(commit.prefix(8))"
+                }
+                return "已完成"
+            }
+        }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .center, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
                 if let project {
                     TandockProjectBadge(projectID: project.id, name: project.name)
                 }
-                statusBadge
-                if let branch = task.branchName, !branch.isEmpty {
-                    Label(branch, systemImage: "arrow.triangle.branch")
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 6)
-                if task.status == .todo && !steps.isEmpty {
-                    Button("开始执行", action: onStart)
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
-                }
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(hovering ? .primary : .tertiary)
+                Spacer(minLength: 4)
+                Text(statusSummaryText)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(task.title)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-                if !task.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text(task.description)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                }
-            }
+            Text(task.title)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
 
             if !steps.isEmpty {
                 CompactStepProgressBar(steps: steps)
             }
+
+            if showFooter {
+                Divider()
+                HStack(spacing: 6) {
+                    Text(branchLabel)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    Spacer(minLength: 4)
+
+                    if task.status == .todo && task.attentionState == .none {
+                        Button {
+                            onStart()
+                        } label: {
+                            Label("启动", systemImage: "play.fill")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .disabled(isSubmitting)
+                    } else if task.attentionState == .gateWaiting, let gateStep = waitingGateStep {
+                        Button {
+                            onQuickApproveGate(gateStep)
+                        } label: {
+                            let artifactName = gateStep.outputArtifact ?? "卡点"
+                            Text("批准 \(artifactName)")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.mini)
+                        .disabled(isSubmitting)
+                    } else if task.attentionState == .reviewReady {
+                        Text("✓ 待验收")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.tandockOK)
+                    } else if isOpenedInTab {
+                        Text("已开 Tab")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color.tandockAccent)
+                    }
+                }
+            }
         }
-        .padding(13)
+        .padding(.vertical, 10)
+        .padding(.trailing, 10)
+        .padding(.leading, attentionStripColor != nil ? 13 : 10)
         .tandockCard(cornerRadius: TandockMetrics.radiusCard, elevated: hovering)
+        .overlay(alignment: .leading) {
+            if let stripColor = attentionStripColor {
+                UnevenRoundedRectangle(
+                    topLeadingRadius: TandockMetrics.radiusCard,
+                    bottomLeadingRadius: TandockMetrics.radiusCard,
+                    bottomTrailingRadius: 0,
+                    topTrailingRadius: 0
+                )
+                .fill(stripColor)
+                .frame(width: 3)
+            }
+        }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture(perform: onOpen)
     }
 
-    @ViewBuilder
-    private var statusBadge: some View {
-        let (label, color): (String, Color) = {
-            switch task.attentionState {
-            case .approvalNeeded: return ("等待审批", Color.tandockWarn)
-            case .gateWaiting: return ("等待确认", Color.tandockWarn)
-            case .reviewReady: return ("待验收", Color.tandockWarn)
-            case .failed: return ("执行失败", Color.tandockErr)
-            case .none:
-                switch task.status {
-                case .doing: return ("进行中", Color.tandockAccent)
-                case .todo: return ("待开始", Color.secondary)
-                case .done: return ("已完成", Color.tandockOK)
-                }
-            }
-        }()
+    private var branchLabel: String {
+        if let branch = task.branchName, !branch.isEmpty {
+            return branch
+        }
+        return "主工作区"
+    }
 
-        Text(label)
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(color)
-            .padding(.horizontal, 6.5)
-            .padding(.vertical, 2)
-            .background(color.opacity(0.12), in: Capsule())
+    private var showFooter: Bool {
+        task.status == .todo
+            || task.attentionState == .gateWaiting
+            || task.attentionState == .reviewReady
+            || isOpenedInTab
+            || (task.branchName?.isEmpty == false)
     }
 }
 
@@ -665,29 +1162,19 @@ struct CompactStepProgressBar: View {
             HStack(spacing: 4) {
                 ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
                     if index > 0 {
-                        Text("──▶")
-                            .font(.system(size: 9.5, design: .monospaced))
+                        Text("→")
+                            .font(.system(size: 10))
                             .foregroundStyle(.tertiary)
                     }
-                    HStack(spacing: 4) {
+                    HStack(spacing: 3) {
                         Text(stepMarker(step.status))
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(stepColor(step.status))
                         Text(step.name)
-                            .font(.system(size: 11, weight: step.status == .running ? .semibold : .medium))
+                            .font(.system(size: 11, weight: step.status == .running ? .semibold : .regular))
                             .foregroundStyle(step.status == .pending ? .secondary : .primary)
                             .lineLimit(1)
-                        Text("(\(step.pluginID))")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
                     }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(
-                        stepColor(step.status).opacity(step.status == .pending ? 0.06 : 0.12),
-                        in: RoundedRectangle(cornerRadius: TandockMetrics.radiusChip, style: .continuous)
-                    )
                 }
             }
         }
@@ -697,7 +1184,7 @@ struct CompactStepProgressBar: View {
         switch status {
         case .passed: "✓"
         case .running: "●"
-        case .waitingApproval, .waitingGate: "!"
+        case .waitingApproval, .waitingGate: "⏸"
         case .failed: "✕"
         case .changesRequested: "↺"
         case .skipped: "–"
@@ -713,305 +1200,5 @@ struct CompactStepProgressBar: View {
         case .failed: Color.tandockErr
         case .pending, .skipped: Color.secondary
         }
-    }
-}
-
-// MARK: - New Task Sheet
-
-struct NewTaskSheetView: View {
-    @ObservedObject var model: TaskWorkbenchModel
-    @Binding var isPresented: Bool
-
-    @State private var selectedProjectID = ""
-    @State private var title = ""
-    @State private var description = ""
-    @State private var selectedWorkflowID = TandockWorkflowLoader.singleStepID
-    @State private var selectedPluginID = ""
-    @State private var executionMode: TandockStepExecutionMode = .workspaceWrite
-    @State private var useWorktree = false
-    @State private var startImmediately = false
-
-    private var selectedWorkflow: TandockWorkflowDefinition? {
-        model.workflows.first { $0.id == selectedWorkflowID }
-    }
-
-    private var isSingleStepMode: Bool {
-        selectedWorkflowID == TandockWorkflowLoader.singleStepID
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("新建待办")
-                    .font(.headline)
-                Spacer()
-                Button { isPresented = false } label: {
-                    Image(systemName: "xmark")
-                }
-                .buttonStyle(TandockIconButtonStyle(width: 22, height: 22, fontSize: 11))
-            }
-
-            Divider()
-
-            VStack(alignment: .leading, spacing: 12) {
-                TandockFormRow(label: "所属项目") {
-                    Picker("", selection: $selectedProjectID) {
-                        ForEach(model.projects) { project in
-                            Text(project.name).tag(project.id)
-                        }
-                    }
-                    .labelsHidden()
-                    .onChange(of: selectedProjectID) { _, newValue in
-                        Task { await model.loadWorkflows(for: newValue) }
-                    }
-                }
-
-                TandockFormRow(label: "待办标题") {
-                    TextField("例如：实现插件热加载机制", text: $title)
-                        .textFieldStyle(.roundedBorder)
-                }
-
-                TandockFormRow(label: "需求说明", hint: "可选，将作为 Agent 的任务上下文") {
-                    TextEditor(text: $description)
-                        .font(.body)
-                        .frame(height: 82)
-                        .padding(4)
-                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-                        .overlay { RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.25)) }
-                }
-
-                TandockFormRow(label: "工作流模板", hint: selectedWorkflow?.description ?? "默认单步极简直出，可选多步跨 CLI 协作流") {
-                    Picker("", selection: $selectedWorkflowID) {
-                        ForEach(model.workflows) { wf in
-                            Text("\(wf.name) (\(wf.steps.count) 步)").tag(wf.id)
-                        }
-                    }
-                    .labelsHidden()
-                }
-
-                if isSingleStepMode {
-                    TandockFormRow(label: "执行插件", hint: "默认单步极简直出，执行后可随时追加更多步骤") {
-                        Picker("", selection: $selectedPluginID) {
-                            if model.plugins.isEmpty {
-                                Text("antigravity").tag("antigravity")
-                                Text("claude-code").tag("claude-code")
-                                Text("codex").tag("codex")
-                            } else {
-                                ForEach(model.plugins) { plugin in
-                                    Text("\(plugin.name) (\(plugin.transportType))").tag(plugin.id)
-                                }
-                            }
-                        }
-                        .labelsHidden()
-                    }
-
-                    TandockFormRow(label: "执行权限") {
-                        Picker("", selection: $executionMode) {
-                            Text("工作区写入 (workspace_write)").tag(TandockStepExecutionMode.workspaceWrite)
-                            Text("只读分析 (read_only)").tag(TandockStepExecutionMode.readOnly)
-                            Text("完全权限 (full_access)").tag(TandockStepExecutionMode.fullAccess)
-                            Text("原生终端 (pty_native)").tag(TandockStepExecutionMode.ptyNative)
-                        }
-                        .labelsHidden()
-                    }
-                } else if let wf = selectedWorkflow {
-                    TandockFormRow(label: "步骤预览") {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 4) {
-                                ForEach(Array(wf.steps.enumerated()), id: \.offset) { idx, step in
-                                    if idx > 0 {
-                                        Text("→")
-                                            .font(.caption2)
-                                            .foregroundStyle(.tertiary)
-                                    }
-                                    Text("\(step.name) (\(step.plugin))")
-                                        .font(.system(size: 11))
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 3)
-                                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
-                                }
-                            }
-                        }
-                    }
-                }
-
-                TandockFormRow(label: "Git 隔离") {
-                    Toggle("启用隔离 Worktree（自动创建独立任务分支）", isOn: $useWorktree)
-                        .toggleStyle(.checkbox)
-                }
-
-                TandockFormRow(label: "立即执行") {
-                    Toggle("创建后立刻启动首步 Agent", isOn: $startImmediately)
-                        .toggleStyle(.checkbox)
-                }
-            }
-
-            Divider()
-
-            HStack {
-                Spacer()
-                Button("取消") { isPresented = false }
-                    .keyboardShortcut(.cancelAction)
-                Button(startImmediately ? "创建并启动" : "创建待办") {
-                    submit()
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || selectedProjectID.isEmpty || model.isSubmitting)
-            }
-        }
-        .padding(18)
-        .frame(width: 520)
-        .onAppear {
-            selectedProjectID = model.selectedProjectID ?? model.projects.first?.id ?? ""
-            selectedPluginID = model.defaultPluginID
-            Task { await model.loadWorkflows(for: selectedProjectID) }
-        }
-    }
-
-    private func submit() {
-        let projectID = selectedProjectID
-        let taskTitle = title
-        let taskDesc = description
-        let workflowID = selectedWorkflowID
-        let pluginID = selectedPluginID
-        let mode = executionMode
-        let isolate = useWorktree
-        let start = startImmediately
-        Task {
-            if let detail = await model.createTask(
-                projectID: projectID,
-                title: taskTitle,
-                description: taskDesc,
-                workflowID: workflowID,
-                useWorktree: isolate,
-                pluginID: pluginID,
-                executionMode: mode,
-                startImmediately: start
-            ) {
-                isPresented = false
-                if start {
-                    await model.selectTask(detail.task.id)
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Plugin Health Sheet
-
-struct TaskPluginHealthSheet: View {
-    @ObservedObject var model: TaskWorkbenchModel
-    @Binding var isPresented: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label("CLI 插件体检与热加载", systemImage: "stethoscope")
-                    .font(.headline)
-                Spacer()
-                Button("热重载插件") {
-                    Task {
-                        await model.reloadPlugins()
-                        await model.runPluginHealthCheck()
-                    }
-                }
-                .controlSize(.small)
-                .disabled(model.isCheckingPluginHealth)
-
-                Button("重新体检") {
-                    Task { await model.runPluginHealthCheck() }
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .disabled(model.isCheckingPluginHealth)
-
-                Button { isPresented = false } label: {
-                    Image(systemName: "xmark")
-                }
-                .buttonStyle(TandockIconButtonStyle(width: 22, height: 22, fontSize: 11))
-            }
-
-            Divider()
-
-            if model.isCheckingPluginHealth && model.pluginHealthChecks.isEmpty {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("正在探测本机 CLI 插件可用状态…")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, minHeight: 160)
-            } else if model.pluginHealthChecks.isEmpty {
-                VStack(spacing: 8) {
-                    Text("已加载 \(model.plugins.count) 个插件，点击「重新体检」检测本机 CLI 环境。")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, minHeight: 160)
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(model.pluginHealthChecks, id: \.pluginID) { item in
-                            HStack(alignment: .top, spacing: 10) {
-                                Image(systemName: item.healthy ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                    .foregroundStyle(item.healthy ? Color.tandockOK : Color.tandockWarn)
-                                    .font(.system(size: 14))
-                                    .padding(.top, 2)
-
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack(spacing: 6) {
-                                        Text(item.name)
-                                            .font(.system(size: 13, weight: .semibold))
-                                        Text(item.pluginID)
-                                            .font(.system(size: 11, design: .monospaced))
-                                            .foregroundStyle(.secondary)
-                                        Text(item.transportType)
-                                            .font(.system(size: 10, weight: .medium))
-                                            .foregroundStyle(.secondary)
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 1)
-                                            .background(Color.primary.opacity(0.06), in: Capsule())
-                                        if let version = item.version, !version.isEmpty {
-                                            Text(version)
-                                                .font(.system(size: 10.5, design: .monospaced))
-                                                .foregroundStyle(.tertiary)
-                                        }
-                                    }
-                                    Text(item.message)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                    if let resolved = item.resolvedPath, !resolved.isEmpty {
-                                        Text(resolved)
-                                            .font(.system(size: 10.5, design: .monospaced))
-                                            .foregroundStyle(.tertiary)
-                                    }
-                                }
-                                Spacer()
-                            }
-                            .padding(10)
-                            .tandockCard(cornerRadius: TandockMetrics.cornerRadius, elevated: false)
-                        }
-                    }
-                }
-                .frame(minHeight: 180, maxHeight: 340)
-            }
-
-            if !model.pluginWarnings.isEmpty {
-                Divider()
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("扫描警告")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.tandockWarn)
-                    ForEach(model.pluginWarnings, id: \.directory) { warning in
-                        Text("\(warning.directory): \(warning.error)")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
-        .padding(18)
-        .frame(width: 540)
     }
 }

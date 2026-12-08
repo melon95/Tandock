@@ -112,6 +112,7 @@ final class BasicSettingsModel: ObservableObject {
 }
 
 private enum SettingsSection: String, CaseIterable, Identifiable {
+    case workflows, plugins
     case agents, skills, mcp, integrations, notifications, usage
     case terminal, appearance, keyboard, about
 
@@ -133,7 +134,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
         var sections: [SettingsSection] {
             switch self {
             case .general: [.appearance, .keyboard]
-            case .agent: [.agents, .skills, .mcp, .terminal, .integrations, .usage]
+            case .agent: [.workflows, .plugins, .agents, .skills, .mcp, .terminal, .integrations, .usage]
             case .system: [.notifications, .about]
             }
         }
@@ -141,6 +142,8 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
 
     func localizedTitle(_ l10n: TandockLocalization) -> String {
         switch self {
+        case .workflows: "工作流"
+        case .plugins: "插件运行时"
         case .agents: l10n.text("agents")
         case .skills: "Skills"
         case .mcp: "MCP"
@@ -156,6 +159,8 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
 
     var icon: String {
         switch self {
+        case .workflows: "arrow.triangle.branch"
+        case .plugins: "shippingbox"
         case .agents: "cpu"
         case .skills: "doc.text"
         case .mcp: "powerplug"
@@ -173,6 +178,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
 
 struct BasicSettingsView: View {
     @StateObject private var model = BasicSettingsModel()
+    @StateObject private var taskWorkbenchModel = TaskWorkbenchModel()
     @StateObject private var mcpIntegrationModel = MCPIntegrationSettingsModel()
     @StateObject private var customizationModel = AgentCustomizationSettingsModel()
     @StateObject private var updateController = TandockUpdateController.shared
@@ -230,6 +236,19 @@ struct BasicSettingsView: View {
         .sheet(item: $editingAgent) { editor in
             AgentEditorView(state: editor, existingIDs: Set(model.agents.map(\.id))) { profile, originalID in
                 model.upsertAgent(profile, replacing: originalID)
+            }
+        }
+        .onAppear {
+            if let pending = TandockSettingsNavigation.shared.pendingSectionRawValue,
+               let target = SettingsSection(rawValue: pending) {
+                selectedSection = target
+                TandockSettingsNavigation.shared.pendingSectionRawValue = nil
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openTandockSettingsSection)) { note in
+            if let raw = note.object as? String, let target = SettingsSection(rawValue: raw) {
+                selectedSection = target
+                TandockSettingsNavigation.shared.pendingSectionRawValue = nil
             }
         }
     }
@@ -304,6 +323,10 @@ struct BasicSettingsView: View {
     @ViewBuilder
     private var settingsContent: some View {
         switch selectedSection {
+        case .workflows:
+            WorkflowSettingsView(model: taskWorkbenchModel)
+        case .plugins:
+            PluginRuntimeSettingsView(model: taskWorkbenchModel)
         case .skills, .mcp:
             AgentCustomizationSettingsView(model: customizationModel, agents: model.agents, page: selectedSection == .skills ? .skills : .mcp)
                 .id(selectedSection)

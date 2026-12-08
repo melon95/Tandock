@@ -106,7 +106,8 @@ public final class TandockWorkflowOrchestrator: @unchecked Sendable {
         todoID: String,
         stepID: String? = nil,
         cwdOverride: String? = nil,
-        promptOverride: String? = nil
+        promptOverride: String? = nil,
+        modelOverride: String? = nil
     ) throws -> TaskStartResult {
         let detail = try repository.taskDetail(id: todoID)
         let targetStep: TandockTaskStep
@@ -151,12 +152,19 @@ public final class TandockWorkflowOrchestrator: @unchecked Sendable {
             status: .doing,
             attentionState: TandockAttentionState.none
         )
+        let effectiveModelID: String? = {
+            if let modelOverride, !modelOverride.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return modelOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return targetStep.modelID
+        }()
         let runningStep = try repository.updateStep(
             id: targetStep.id,
             status: .running,
             attemptCount: targetStep.attemptCount + 1,
             startedAtMilliseconds: .some(now),
-            finishedAtMilliseconds: .some(nil)
+            finishedAtMilliseconds: .some(nil),
+            modelID: .some(effectiveModelID)
         )
         let startPayload = try Self.encodeStageStatusEvent(
             status: TandockStepStatus.running.rawValue,
